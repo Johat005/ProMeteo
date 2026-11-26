@@ -2,7 +2,7 @@
 
 **Proyecto:** ProMeteo
 **Documento base:** `Docs/Sprint1_Requisitos_y_Modelos.md`, sección 2
-**Estado:** todos los módulos del Sprint 1 implementados; la CLI expone `configure`, `download`, `list-models`, `describe-model`, `inspect`, `validate` y `convert`
+**Estado:** todos los módulos del Sprint 1 implementados y extendidos a tres modelos C3S; la CLI expone `configure`, `download`, `list-models`, `describe-model`, `inspect`, `validate`, `convert` (con `--lagged`) y `ensemble`.
 
 ---
 
@@ -24,7 +24,7 @@ debe contener lógica científica ni de formato.
 La meta del Sprint 1 es **una sola ruta funcional**:
 
 ```text
-NetCDF C3S (ECMWF SEAS5, system 51)
+NetCDF C3S (ECMWF SEAS5, UKMO GloSea6, ECCC GEM5.2-NEMO)
   → lectura perezosa con xarray
   → diagnóstico mínimo
   → objeto canónico (target_period, latitude, longitude)
@@ -171,7 +171,8 @@ src/prometeo/
 ├── cpt/
 │   ├── mapping.py         # tabla única canónico → CPT
 │   ├── writer.py          # renderizado y escritura atómica
-│   └── validator.py       # validación estructural de la salida
+│   ├── validator.py       # validación estructural de la salida
+│   └── ensemble.py        # promedio de archivos CPT compatibles
 └── cli/
     ├── common.py          # opciones y helpers compartidos
     └── main.py            # parser, subcomandos y dispatch
@@ -192,7 +193,8 @@ instala las dependencias en Linux/macOS. En Windows siga
 ## 6. Reglas de diseño del Sprint 1
 
 1. **Rebanada vertical, no horizontal.** Todos los módulos existen y se
-   implementa solo ECMWF SEAS5 system 51, mensual y hasta 6 plazos.
+   implementan los tres modelos del catálogo (`ecmwf`, `ukmo`, `eccc`),
+   mensual y hasta 6 plazos.
 2. **Configuración antes que código.** Agregar un modelo será una entrada de
    catálogo, no un `if` en el conversor.
 3. **El escritor CPT solo consume canónico.** No abre NetCDF ni conoce CDS.
@@ -207,7 +209,11 @@ instala las dependencias en Linux/macOS. En Windows siga
 
 ## 7. Fuera del Sprint 1
 
-No se crean rutas de código para ECCC, UK Met Office, NMME, ensamble
-multi-modelo, comparación entre modelos, CPT probabilístico (`cpt:ncats`),
-archivos multi-campo (`nfields > 1`), agregación estacional ni `catalog sync`.
-La estructura permite agregarlos después sin reescribir el núcleo.
+No se crean rutas de código para NMME, ensamble multi-modelo dentro del
+conversor, comparación entre modelos, CPT probabilístico (`cpt:ncats`), archivos
+multi-campo (`nfields > 1`), agregación estacional ni `catalog sync`.
+
+El conversor ya incluye los tres modelos C3S y `--lagged` (X mensual con
+promedio retrasado y Z mensual con relleno `-999`). El ensamble multi-modelo se
+implementa en `cpt/ensemble.py` y se expone con el comando `ensemble`, que
+promedia archivos CPT compatibles sin pasar por el canónico.

@@ -39,6 +39,7 @@ _MODEL_FIELDS = {
     "release_day",
     "release_time",
     "time_convention",
+    "hindcast_months",
     "source",
 }
 _GRID_FIELDS = {"nlat", "nlon", "lat_order", "lon_convention"}
@@ -239,6 +240,15 @@ def _model(model_id: str, value: object) -> ModelSpec:
 
     product_forecast, product_hindcast = _product_types(entry, context)
 
+    # Hindcast month policy: the fixed archive ("all") or on-demand hindcasts
+    # limited to the reference month ("current").
+    hindcast_months = _as_str(entry.get("hindcast_months", "all"), "hindcast_months")
+    if hindcast_months not in {"all", "current"}:
+        raise CatalogError(
+            f"Valor inválido de 'hindcast_months' en {context}: {hindcast_months!r}.",
+            hint="Valores válidos: 'all' o 'current'.",
+        )
+
     # Assemble the typed model.  Required fields are validated as they are read.
     return ModelSpec(
         id=model_id,
@@ -267,6 +277,7 @@ def _model(model_id: str, value: object) -> ModelSpec:
         time_convention=_as_str(
             _required(entry, "time_convention", context), "time_convention"
         ),
+        hindcast_months=hindcast_months,
         source=_as_str(entry.get("source", ""), "source"),
     )
 

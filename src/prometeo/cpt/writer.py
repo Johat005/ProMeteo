@@ -3,6 +3,18 @@
 Sprint 1 writes one meteorological field per file.  Each target period becomes
 one CPT block.  The writer streams blocks to a temporary sibling file, validates
 the result, and only then publishes it atomically.
+
+Header layout follows the files that operational centres and IRI's own PyCPT
+write and that CPT+ loads reliably:
+
+* namespace and ``cpt:nfields=1``;
+* one block per target period, each with a **full** ``cpt:S`` start date
+  (``YYYY-MM-DDT00:00``) and a ``cpt:T`` target month/season.
+
+This mirrors the writer IRI ships with CPT 19 (``CPT_formatV11.f90``): no
+``cpt:T <dates>`` date-list line is written (the reader derives years and lags
+from the block headers), and the full start date is essential because CPT+
+labels seasons from ``cpt:S``.
 """
 
 from __future__ import annotations
@@ -42,6 +54,32 @@ def _format_month(value: object) -> str:
             f"No se pudo formatear el periodo CPT: {value!r}.",
             hint="Use el formato YYYY-MM.",
         ) from exc
+
+
+def _format_start(value: object) -> str:
+    """Format ``cpt:S`` as a complete ISO start date (YYYY-MM-DDT00:00).
+
+    CPT+ labels seasons from the start date, so a month-only value such as
+    ``1981-11`` makes its season-labeling code fail (access violation in
+    ``TIME!SSN2CHAR``).  Operational CPT files always carry a full date.
+    """
+    year = getattr(value, "year", None)
+    month = getattr(value, "month", None)
+    day = getattr(value, "day", None)
+    if year is not None and month is not None:
+        return f"{int(year):04d}-{int(month):02d}-{int(day or 1):02d}T00:00"
+
+    text = str(value)
+    if len(text) >= 10:
+        date_part = text[:10]
+    elif len(text) >= 7:
+        date_part = f"{text[:7]}-01"
+    else:
+        raise CPTError(
+            f"No se pudo formatear la fecha de inicio CPT: {value!r}.",
+            hint="Use el formato YYYY-MM-DD.",
+        )
+    return f"{date_part}T00:00"
 
 
 def _format_number(value: float) -> str:
@@ -121,12 +159,14 @@ def _render_lines(
     yield NAMESPACE
     yield "cpt:nfields=1"
 
-    # CPT v10 requires a third header line listing every target period.  CPT+
-    # uses it to build the file's time axis; without it, it tries to interpret
-    # the first block header as dates and crashes in its season-labeling code.
+    # No date-list line: CPT's own V11 writer (CPT_formatV11.f90, shipped with
+    # CPT 19) writes only the namespace and nfields before the blocks, and the
+    # reader derives years/lags from the block headers.  The legacy v10
+    # `cpt:T <dates>` list makes CPT's lag/season counters inconsistent when
+    # the target months cross the calendar year, crashing in SSN2CHAR.
+
     if periods.size == 0:
         raise CPTError("El CPT no contiene periodos objetivo.")
-    yield "cpt:T " + " ".join(_format_month(period) for period in periods)
 
     # The longitude line is identical in every block.
     longitude_line = "  " + " ".join(
@@ -140,7 +180,7 @@ def _render_lines(
         cpt_values = replace_missing(cpt_values)
 
         yield (
-            f"cpt:field={cpt_name}, cpt:S={_format_month(init_times[index])}, "
+            f"cpt:field={cpt_name}, cpt:S={_format_start(init_times[index])}, "
             f"cpt:T={_format_month(period)}, cpt:nrow={nrow}, cpt:ncol={ncol}, "
             f"cpt:row=Y, cpt:col=X, cpt:units={units}, cpt:missing={MISSING}"
         )

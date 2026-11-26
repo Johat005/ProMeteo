@@ -28,6 +28,8 @@ from prometeo.download.request import (
     parse_leads,
     to_cds_payload,
 )
+from dataclasses import replace
+
 from prometeo.download.service import DownloadPlan, DownloadResult, DownloadService
 from prometeo.shared.errors import CacheError, CatalogError, DownloadError
 from prometeo.shared.timeutils import YearMonth
@@ -146,7 +148,7 @@ class RequestTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         # Load the real model once for all request tests.
-        cls.model = CatalogRepository.from_path(CATALOG).get_model("ecmwf-seas5")
+        cls.model = CatalogRepository.from_path(CATALOG).get_model("ecmwf")
 
     def _request(self, target: str = "forecast", variables=None):
         """Build a request with the standard leads and global area."""
@@ -202,6 +204,48 @@ class RequestTests(unittest.TestCase):
         # Global is the CDS default, so the area key is omitted.
         self.assertNotIn("area", payload)
 
+    def test_on_demand_hindcast_uses_reference_month(self) -> None:
+        """UKMO hindcasts only exist for the requested initialization month."""
+        repository = CatalogRepository.from_path(CATALOG)
+        ukmo = replace(repository.get_model("ukmo"), hindcast_months="current")
+        request = build_request(
+            ukmo,
+            "t2m",
+            (1, 2, 3, 4, 5, 6),
+            COLOMBIA_AREA,
+            MONTH,
+            target="hindcast",
+            output_dir=Path("/tmp/prometeo-test"),
+        )
+        self.assertEqual(request.years, (1993, 2016))
+        self.assertEqual(request.months, (11,))
+        self.assertEqual(to_cds_payload(request)["month"], ["11"])
+
+        # The cache filename reflects the single-month selection.
+        paths = cache_paths(request, Path("/tmp/prometeo-test"))
+        self.assertIn("month11", paths.netcdf.name)
+        self.assertIn("ukmo", str(paths.netcdf))
+
+    def test_on_demand_hindcast_key_follows_reference_month(self) -> None:
+        """Different reference months produce different on-demand hindcasts."""
+        repository = CatalogRepository.from_path(CATALOG)
+        ukmo = replace(repository.get_model("ukmo"), hindcast_months="current")
+
+        def key(month: YearMonth) -> str:
+            return cache_key(
+                build_request(
+                    ukmo,
+                    "t2m",
+                    (1, 2, 3, 4, 5, 6),
+                    COLOMBIA_AREA,
+                    month,
+                    target="hindcast",
+                    output_dir=Path("/tmp/prometeo-test"),
+                )
+            )
+
+        self.assertNotEqual(key(YearMonth(2026, 11)), key(YearMonth(2026, 12)))
+
     def test_custom_area_is_sent_to_cds(self) -> None:
         """Non-global areas are explicit in the CDS payload."""
         request = build_request(
@@ -221,7 +265,7 @@ class CacheTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.model = CatalogRepository.from_path(CATALOG).get_model("ecmwf-seas5")
+        cls.model = CatalogRepository.from_path(CATALOG).get_model("ecmwf")
 
     def _request(self, target: str, month: YearMonth = MONTH):
         """Build the standard packed request for a given target/month."""
@@ -491,7 +535,7 @@ class ServiceTests(unittest.TestCase):
 
     def _build(self, target: str):
         """Build the packed request used by plan() assertions."""
-        model = self.repository.get_model("ecmwf-seas5")
+        model = self.repository.get_model("ecmwf")
         return build_request(
             model,
             None,

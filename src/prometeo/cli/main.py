@@ -18,7 +18,13 @@ from typing import Any
 import numpy as np
 
 from prometeo import __version__
-from prometeo.canonical.build import build_canonical, combine_canonical
+from prometeo.canonical.build import (
+    average_by_target_period,
+    build_canonical,
+    combine_canonical,
+    pad_forecast_to_monthly,
+    select_target_month,
+)
 from prometeo.canonical.dataset import CanonicalDataset
 from prometeo.cli.common import (
     error,
@@ -30,14 +36,21 @@ from prometeo.cli.common import (
     split_csv,
     split_int_csv,
 )
+from prometeo.cpt.ensemble import ensemble_cpt_files
+from prometeo.cpt.leads import (
+    ensemble_lead_files,
+    is_lead_cpt,
+    lead_target_periods,
+    write_lead_cpt,
+)
 from prometeo.cpt.writer import write_cpt
 from prometeo.diagnostics.engine import DiagnosticEngine, validate_file
 from prometeo.diagnostics.findings import DiagnosticReport
 from prometeo.diagnostics.findings import error as finding_error
 from prometeo.diagnostics.findings import warning as finding_warning
 from prometeo.download.client import (
-    CDSClient,
     DEFAULT_CDS_URL,
+    CDSClient,
     write_credentials,
 )
 from prometeo.download.request import (
@@ -121,8 +134,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     download.add_argument(
         "--model",
-        default="ecmwf-seas5",
-        help="Identificador del modelo en el catálogo (por defecto ecmwf-seas5).",
+        default="ecmwf",
+        help="Identificador del modelo en el catálogo (por defecto ecmwf).",
     )
     download.add_argument(
         "--region",
@@ -277,8 +290,8 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("files", nargs="+", help="Archivos NetCDF de entrada.")
     validate.add_argument(
         "--model",
-        default="ecmwf-seas5",
-        help="Modelo del catálogo (por defecto ecmwf-seas5).",
+        default="ecmwf",
+        help="Modelo del catálogo (por defecto ecmwf).",
     )
     validate.add_argument(
         "--variables",
@@ -313,8 +326,7 @@ def build_parser() -> argparse.ArgumentParser:
     validate.set_defaults(func=cmd_validate)
 
     # --- convert ----------------------------------------------------------
-    convert = subparsers.add_parser(
-        "convert",
+    convert = subparsers.add_parser(        "convert",
         parents=[common],
         help="Convierte hindcast/forecast a CPT+ v10+.",
         description=(
@@ -325,8 +337,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     convert.add_argument(
         "--model",
-        default="ecmwf-seas5",
-        help="Modelo del catálogo (por defecto ecmwf-seas5).",
+        required=True,
+        help="Modelo del catálogo (obligatorio).",
+    )
+    convert.add_argument(
+        "--variables",
+        required=True,
+        help="Variables separadas por coma (obligatorio).",
     )
     convert.add_argument(
         "--hindcast-file",
@@ -355,9 +372,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Área: 'global' (por defecto), 'colombia' o N,W,S,E.",
     )
     convert.add_argument(
-        "--variables",
-        default=None,
-        help="Variables separadas por coma (por defecto todas las presentes).",
+        "--layout",
+        choices=["leads", "monthly"],
+        default="leads",
+        help=(
+            "leads = X con un campo por lead (1-6) y Z de un solo campo; "
+            "monthly = serie mensual X/Z (comportamiento anterior)."
+        ),
     )
     convert.add_argument(
         "--leads",
@@ -378,6 +399,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--hindcast-init-month",
         default="current",
         help="Mes de inicialización del hindcast: current, 1..12 o all.",
+    )
+    convert.add_argument(
+        "--lagged",
+        action="store_true",
+        help=(
+            "X mensual: promedia cada mes objetivo con todos los leads e "
+            "inicializaciones del hindcast (12 bloques por año, un valor por "
+            "mes). No aplica al forecast (Z)."
+        ),
     )
     convert.add_argument(
         "--partition",
@@ -401,6 +431,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Reintentos ante fallos transitorios (por defecto 3).",
     )
     convert.set_defaults(func=cmd_convert)
+
+    # --- ensemble ---------------------------------------------------------
+    ensemble = subparsers.add_parser(
+        "ensemble",
+        parents=[common],
+        help="Promedia varios archivos CPT (ensamble multi-modelo).",
+        description=(
+            "Promedia con pesos iguales los valores de dos o más archivos CPT "
+            "compatibles y conserva la intersección de periodos objetivo. "
+            "No descarga datos ni lee NetCDF."
+        ),
+    )
+    ensemble.add_argument(
+        "--inputs",
+        required=True,
+        help="Archivos CPT de entrada separados por coma.",
+    )
+    ensemble.add_argument(
+        "--output",
+        required=False,
+        type=Path,
+        default=None,
+        help=(
+            "Archivo CPT de salida. Si se omite, se crea "
+            "output/ensemble/<nombre>.cpt."
+        ),
+    )
+    ensemble.set_defaults(func=cmd_ensemble)
 
     return parser
 
@@ -462,6 +520,7 @@ def _print_model(model: Any) -> None:
         f"(lat={model.grid.lat_order}, lon={model.grid.lon_convention})"
     )
     print(f"  convención temporal: {model.time_convention}")
+    print(f"  meses de hindcast: {model.hindcast_months}")
     if model.source:
         print(f"  fuente: {model.source}")
 
@@ -830,6 +889,7 @@ def _convert_output_name(
     canonical: Any,
     reference_month: Any,
     area_label: str,
+    leads_text: str | None = None,
 ) -> str:
     """Build a descriptive, filesystem-safe CPT filename."""
     if partition == "x":
@@ -844,7 +904,57 @@ def _convert_output_name(
 
     stem = (
         f"{model.id}_{variable}_{partition_label}_{period}_"
-        f"{_leads_label(canonical)}_{area_label}_{_grid_label(canonical)}"
+        f"{leads_text or _leads_label(canonical)}_{area_label}_{_grid_label(canonical)}"
+    )
+    return safe_filename_component(stem) + ".cpt"
+
+
+def _year_range_label(periods: list[str]) -> str:
+    """Return ``YYYY`` or ``YYYY-YYYY`` from target periods."""
+    years = sorted({period[:4] for period in periods})
+    if not years:
+        return "unknown"
+    return years[0] if len(years) == 1 else f"{years[0]}-{years[-1]}"
+
+
+def _lead_range_label(leads: tuple[int, ...] | list[int]) -> str:
+    """Return ``1-6`` for a contiguous range, or ``1-3-5`` otherwise."""
+    ordered = sorted({int(lead) for lead in leads})
+    if ordered == list(range(ordered[0], ordered[-1] + 1)):
+        return f"{ordered[0]}-{ordered[-1]}"
+    return "-".join(str(lead) for lead in ordered)
+
+
+def _convert_lead_x_name(
+    model: Any,
+    variable: str,
+    target_month: int,
+    periods: list[str],
+    leads: tuple[int, ...] | list[int],
+    area_label: str,
+    canonical: Any,
+) -> str:
+    """Build the X filename for the ``leads`` layout."""
+    stem = (
+        f"{model.id}_{variable}_x_{_year_range_label(periods)}_"
+        f"m{int(target_month):02d}_leads{_lead_range_label(leads)}_"
+        f"{area_label}_{_grid_label(canonical)}"
+    )
+    return safe_filename_component(stem) + ".cpt"
+
+
+def _convert_lead_z_name(
+    model: Any,
+    variable: str,
+    target: str,
+    target_month: int,
+    area_label: str,
+    canonical: Any,
+) -> str:
+    """Build the single-field Z filename for the ``leads`` layout."""
+    stem = (
+        f"{model.id}_{variable}_z_{target}_m{int(target_month):02d}_single_"
+        f"{area_label}_{_grid_label(canonical)}"
     )
     return safe_filename_component(stem) + ".cpt"
 
@@ -981,6 +1091,24 @@ def cmd_convert(args: argparse.Namespace) -> int:
         parse_leads(args.forecast_leads) if args.forecast_leads else shared_leads
     )
     variables = split_csv(args.variables)
+    if not variables:
+        raise ProMeteoError(
+            "Debe indicar al menos una variable con --variables.",
+            hint="Ejemplo: --variables t2m o --variables t2m,tprate.",
+        )
+
+    layout = args.layout
+    if layout == "leads" and args.lagged:
+        raise ProMeteoError(
+            "El layout 'leads' no admite --lagged.",
+            hint="Use --layout monthly para la serie mensual con --lagged.",
+        )
+    if layout == "leads" and args.partition == "single":
+        raise ProMeteoError(
+            "El layout 'leads' no admite --partition single.",
+            hint="Use --partition both, x o z.",
+        )
+    target_month = reference_month.month
 
     needed: list[str] = []
     if args.partition in {"both", "single", "x"}:
@@ -1029,16 +1157,33 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 request,
                 target=target,
                 reference_month=reference_month,
-                hindcast_init_month=args.hindcast_init_month,
+                hindcast_init_month=(
+                    "all"
+                    if (args.lagged or layout == "leads")
+                    and target == "hindcast"
+                    else args.hindcast_init_month
+                ),
             )
+            if layout == "monthly":
+                if args.lagged and target == "hindcast":
+                    canonical = average_by_target_period(canonical)
+                elif args.lagged and target == "forecast":
+                    canonical = pad_forecast_to_monthly(
+                        canonical, reference_month
+                    )
             canonicals[target] = canonical
 
             file_report = engine.validate_file(raw, model, request)
             report.extend(file_report.findings)
             report.files.extend(file_report.files)
 
-            canonical_report = engine.validate_canonical(canonical)
-            report.extend(canonical_report.findings)
+            # The leads layout intentionally repeats target periods across lead
+            # fields, so the one-row-per-target canonical contract does not
+            # apply to the hindcast.  The multi-field CPT validator checks the
+            # resulting file instead.
+            if not (layout == "leads" and target == "hindcast"):
+                canonical_report = engine.validate_canonical(canonical)
+                report.extend(canonical_report.findings)
 
         # Warn when X and Z do not share the same lead window.
         if (
@@ -1132,56 +1277,146 @@ def cmd_convert(args: argparse.Namespace) -> int:
 
         forced = bool(report.has_errors())
         forced_errors = len(report.errors())
-        output_dir = ensure_directory(config.output_dir)
+        if args.output_dir is not None:
+            output_dir = ensure_directory(args.output_dir)
+        else:
+            output_dir = ensure_directory(
+                Path("output") / safe_filename_component(model.id)
+            )
         outputs: list[dict[str, object]] = []
 
-        for variable in variables_to_write:
-            if args.partition in {"both", "x"}:
-                x_canonical = canonicals["hindcast"]
-                area_label = (
-                    area_name(area)
-                    if args.region
-                    else _canonical_area_label(x_canonical)
-                )
-                path = output_dir / _convert_output_name(
-                    model, variable, "x", x_canonical, reference_month, area_label
-                )
-                write_cpt(x_canonical, path, variable)
-                outputs.append(_output_info(path, variable, "x", x_canonical))
+        if layout == "leads":
+            for variable in variables_to_write:
+                if args.partition in {"both", "x"}:
+                    x_canonical = canonicals["hindcast"]
+                    area_label = area_name(area)
+                    periods = lead_target_periods(
+                        x_canonical,
+                        variable,
+                        target_month=target_month,
+                        leads=hindcast_leads,
+                    )
+                    path = output_dir / _convert_lead_x_name(
+                        model,
+                        variable,
+                        target_month,
+                        periods,
+                        hindcast_leads,
+                        area_label,
+                        x_canonical,
+                    )
+                    summary = write_lead_cpt(
+                        x_canonical,
+                        path,
+                        target_month=target_month,
+                        leads=hindcast_leads,
+                        variable=variable,
+                    )
+                    outputs.append(
+                        {
+                            "path": str(path),
+                            "variable": variable,
+                            "partition": "x",
+                            "blocks": summary["blocks"],
+                            "fields": summary["fields"],
+                            "leads": summary["leads"],
+                            "bytes": int(path.stat().st_size),
+                        }
+                    )
 
-            if args.partition in {"both", "z"}:
-                z_canonical = canonicals["forecast"]
-                area_label = (
-                    area_name(area)
-                    if args.region
-                    else _canonical_area_label(z_canonical)
-                )
-                path = output_dir / _convert_output_name(
-                    model, variable, "z", z_canonical, reference_month, area_label
-                )
-                write_cpt(z_canonical, path, variable)
-                outputs.append(_output_info(path, variable, "z", z_canonical))
+                if args.partition in {"both", "z"}:
+                    z_canonical = select_target_month(
+                        canonicals["forecast"], target_month
+                    )
+                    area_label = area_name(area)
+                    target = str(
+                        np.asarray(
+                            z_canonical.data["target_period"].values
+                        ).astype(str)[0]
+                    )
+                    path = output_dir / _convert_lead_z_name(
+                        model,
+                        variable,
+                        target,
+                        target_month,
+                        area_label,
+                        z_canonical,
+                    )
+                    write_cpt(z_canonical, path, variable)
+                    outputs.append(
+                        _output_info(path, variable, "z", z_canonical)
+                    )
+        else:
+            for variable in variables_to_write:
+                if args.partition in {"both", "x"}:
+                    x_canonical = canonicals["hindcast"]
+                    area_label = (
+                        area_name(area)
+                        if args.region
+                        else _canonical_area_label(x_canonical)
+                    )
+                    path = output_dir / _convert_output_name(
+                        model,
+                        variable,
+                        "x",
+                        x_canonical,
+                        reference_month,
+                        area_label,
+                        leads_text="monthly" if args.lagged else None,
+                    )
+                    write_cpt(x_canonical, path, variable)
+                    outputs.append(
+                        _output_info(path, variable, "x", x_canonical)
+                    )
 
-            if args.partition == "single":
-                # Select only the variables being written so a local input with
-                # extra variables can still be combined safely.
-                x_subset = CanonicalDataset(
-                    canonicals["hindcast"].data[list(variables_to_write)]
-                )
-                z_subset = CanonicalDataset(
-                    canonicals["forecast"].data[list(variables_to_write)]
-                )
-                combined = combine_canonical(x_subset, z_subset)
-                area_label = (
-                    area_name(area)
-                    if args.region
-                    else _canonical_area_label(combined)
-                )
-                path = output_dir / _convert_output_name(
-                    model, variable, "single", combined, reference_month, area_label
-                )
-                write_cpt(combined, path, variable)
-                outputs.append(_output_info(path, variable, "xz", combined))
+                if args.partition in {"both", "z"}:
+                    z_canonical = canonicals["forecast"]
+                    area_label = (
+                        area_name(area)
+                        if args.region
+                        else _canonical_area_label(z_canonical)
+                    )
+                    path = output_dir / _convert_output_name(
+                        model,
+                        variable,
+                        "z",
+                        z_canonical,
+                        reference_month,
+                        area_label,
+                        leads_text="monthly" if args.lagged else None,
+                    )
+                    write_cpt(z_canonical, path, variable)
+                    outputs.append(
+                        _output_info(path, variable, "z", z_canonical)
+                    )
+
+                if args.partition == "single":
+                    # Select only the variables being written so a local input
+                    # with extra variables can still be combined safely.
+                    x_subset = CanonicalDataset(
+                        canonicals["hindcast"].data[list(variables_to_write)]
+                    )
+                    z_subset = CanonicalDataset(
+                        canonicals["forecast"].data[list(variables_to_write)]
+                    )
+                    combined = combine_canonical(x_subset, z_subset)
+                    area_label = (
+                        area_name(area)
+                        if args.region
+                        else _canonical_area_label(combined)
+                    )
+                    path = output_dir / _convert_output_name(
+                        model,
+                        variable,
+                        "single",
+                        combined,
+                        reference_month,
+                        area_label,
+                    )
+                    write_cpt(combined, path, variable)
+                    outputs.append(
+                        _output_info(path, variable, "xz", combined)
+                    )
 
     finally:
         # Canonical arrays may still be lazy over these files.
@@ -1195,7 +1430,10 @@ def cmd_convert(args: argparse.Namespace) -> int:
             {
                 "model": model.id,
                 "reference_month": str(reference_month),
+                "layout": layout,
+                "target_month": target_month,
                 "partition": args.partition,
+                "lagged": args.lagged,
                 "hindcast_leads": list(hindcast_leads),
                 "forecast_leads": list(forecast_leads),
                 "variables": list(variables_to_write),
@@ -1210,6 +1448,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
 
     print(f"Modelo: {model.id}")
     print(f"Mes de referencia: {reference_month}")
+    print(f"Layout: {layout} (mes objetivo {target_month:02d})")
     print(
         "Plazos: "
         f"hindcast={list(hindcast_leads)}; forecast={list(forecast_leads)}"
@@ -1226,11 +1465,125 @@ def cmd_convert(args: argparse.Namespace) -> int:
         f"{len(report.warnings())} advertencia(s)."
     )
     for output in outputs:
+        extra = (
+            f", {output['fields']} campos"
+            if "fields" in output
+            else ""
+        )
         print(
             f"CPT: {output['path']} "
-            f"({output['blocks']} bloques, {output['bytes']} bytes)"
+            f"({output['blocks']} bloques{extra}, {output['bytes']} bytes)"
         )
     print(f"Duración: {elapsed:.1f} s")
+    return 0
+
+
+def _ensemble_default_output(
+    inputs: list[str], periods: dict[str, object] | None = None
+) -> Path:
+    """Derive ``output/ensemble/ensemble_<models>_<rest>.cpt`` from the inputs."""
+    paths = [Path(path) for path in inputs]
+    labels: list[str] = []
+    for path in paths:
+        label = path.stem.split("_", 1)[0]
+        if label not in labels:
+            labels.append(label)
+    first_stem = paths[0].stem
+    parts = first_stem.split("_")
+    if len(parts) >= 5 and parts[2] in {"x", "z"} and periods:
+        first = str(periods.get("first") or "")
+        last = str(periods.get("last") or "")
+        if parts[2] == "x" and first and last:
+            parts[3] = (
+                first[:4] if first[:4] == last[:4] else f"{first[:4]}-{last[:4]}"
+            )
+        elif parts[2] == "z" and first:
+            parts[3] = first
+    rest = "_".join(parts[1:])
+    name = f"ensemble_{'+'.join(labels)}_{rest}"
+    return Path("output") / "ensemble" / (safe_filename_component(name) + ".cpt")
+
+
+def cmd_ensemble(args: argparse.Namespace) -> int:
+    """Implement the ``ensemble`` command over CPT files."""
+    config, _repository = _load_context(args)
+
+    inputs = split_csv(args.inputs)
+    if not inputs or len(inputs) < 2:
+        raise ProMeteoError(
+            "El ensamble requiere al menos dos archivos CPT.",
+            hint="Use --inputs a.cpt,b.cpt[,c.cpt].",
+        )
+
+    paths = [Path(path) for path in inputs]
+    layouts = {is_lead_cpt(path) for path in paths}
+    if len(layouts) > 1:
+        raise ProMeteoError(
+            "No mezcle archivos de un campo con archivos de varios campos.",
+            hint="Use todos los X de leads juntos, o todos los Z de un campo.",
+        )
+    is_leads = layouts.pop()
+    auto_output = args.output is None
+    output = args.output if not auto_output else _ensemble_default_output(inputs)
+    ensure_directory(output.parent)
+
+    if is_leads:
+        summary = ensemble_lead_files(paths, output)
+    else:
+        summary = ensemble_cpt_files(paths, output)
+
+    if auto_output:
+        final_output = _ensemble_default_output(inputs, summary["periods"])
+        if final_output != output:
+            ensure_directory(final_output.parent)
+            output.replace(final_output)
+            summary["output"] = str(final_output)
+
+    if config.json_output:
+        print_json(summary)
+        return 0
+
+    periods = summary["periods"]
+    grid = summary["grid"]
+    if summary.get("layout") == "leads":
+        leads = summary["leads"]
+        lead_text = (
+            f"{leads[0]}..{leads[-1]}"
+            if leads == list(range(leads[0], leads[-1] + 1))
+            else ", ".join(str(lead) for lead in leads)
+        )
+        print(
+            f"Ensamble (leads): {summary['variable']} [{summary['units']}] "
+            f"{grid['nrow']}x{grid['ncol']}"
+        )
+        print(f"Leads: {lead_text}")
+        print(
+            f"Periodos comunes: {periods['count']} "
+            f"({periods['first']} .. {periods['last']})"
+        )
+        for item in summary["coverage"]:
+            print(
+                f"  {item['path']}: {item['fields']} campos, "
+                f"leads {item['leads']}"
+            )
+    else:
+        print(
+            f"Ensamble: {summary['variable']} [{summary['units']}] "
+            f"{grid['nrow']}x{grid['ncol']}"
+        )
+        print(
+            f"Periodos comunes: {periods['count']} "
+            f"({periods['first']} .. {periods['last']})"
+        )
+        for item in summary["coverage"]:
+            print(
+                f"  {item['path']}: {item['kept']}/{item['periods']} periodos "
+                f"({item['dropped']} descartados)"
+            )
+    print(
+        f"CPT: {summary['output']} "
+        f"({summary['blocks']} bloques, {summary['bytes']} bytes)"
+    )
     return 0
 
 
@@ -1249,7 +1602,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         error("Operación cancelada por el usuario.")
         return 1
-    except Exception as exc:  # pragma: no cover - defensive catch-all.
+    except Exception as exc:  # pragma: no cover - defensive catch-all.  # noqa: BLE001
         # Never expose a traceback to the user.  Unexpected errors still return
         # a non-zero exit code and a short message.
         error(f"Error inesperado: {exc}")

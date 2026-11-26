@@ -51,11 +51,17 @@ CDS/Copernicus (NetCDF)
    → archivos CPT
 ```
 
-Modelo disponible en este proyecto:
+Modelos disponibles en este proyecto:
 
 ```text
-ecmwf-seas5   ECMWF SEAS5, system 51
+ecmwf   ECMWF SEAS5, system 51
+ukmo    UK Met Office GloSea6-GC5.1, system 610
+eccc    ECCC GEM5.2-NEMO (CanSIPSv3.0), system 5
 ```
+
+Todos usan la misma rejilla de 1°, la misma convención temporal y los plazos
+1-6. UKMO publica hindcasts con inicializaciones de abril a diciembre; el
+promedio mensual usa las fuentes disponibles para cada mes.
 
 Variables canónicas:
 
@@ -181,8 +187,8 @@ python3 prometeo download \
 
 # 2) Convertir muchas veces, sin red, sobre subconjuntos del mismo archivo
 python3 prometeo convert \
-  --hindcast-file <DATOS>/ecmwf-seas5/hindcast_..._colombia_t2m.nc \
-  --forecast-file <DATOS>/ecmwf-seas5/forecast_..._colombia_t2m.nc \
+  --hindcast-file <DATOS>/ecmwf/hindcast_..._colombia_t2m.nc \
+  --forecast-file <DATOS>/ecmwf/forecast_..._colombia_t2m.nc \
   --region 10,-75,0,-70 \
   --variables t2m \
   --leads 1-6 \
@@ -306,13 +312,29 @@ python3 prometeo validate <ARCHIVO_NC> --json
 
 ### 6.8 “Quiero salida JSON”
 
-Añada `--json` a `download`, `inspect`, `validate` o `convert`.
+Añada `--json` a `download`, `inspect`, `validate`, `convert` o `ensemble`.
 
 ### 6.9 “No tengo credenciales de CDS”
 
 ```bash
 python3 prometeo configure
 ```
+
+### 6.10 “Quiero un ensamble multi-modelo desde los archivos CPT”
+
+```bash
+python3 prometeo ensemble \
+  --inputs ecmwf_x.cpt,ukmo_x.cpt,eccc_x.cpt \
+  --output ensemble_x.cpt
+```
+
+- Usa los archivos CPT ya generados (no descarga ni lee NetCDF).
+- Admite cualquier CPT v10+ de rejilla compatible (mismo campo, unidades,
+  centinela y latitud/longitud).
+- Conserva la **intersección** de periodos objetivo (`cpt:T`).
+- Promedia con pesos iguales; `-999` se omite por celda.
+- Para el Z, ejecute otro `ensemble` con los archivos `_z.cpt`.
+- El archivo de salida conserva el formato actual (sin línea `cpt:T`).
 
 ---
 
@@ -327,6 +349,7 @@ python3 prometeo configure
 | `inspect` | Muestra la estructura de un NetCDF |
 | `validate` | Ejecuta chequeos de estructura y calidad |
 | `convert` | Genera archivos CPT X/Z |
+| `ensemble` | Promedia archivos CPT compatibles (ensamble multi-modelo) |
 
 Todos los comandos aceptan `--help`, por ejemplo:
 
@@ -344,7 +367,7 @@ python3 prometeo convert --help
 | :-- | :-- | :-- |
 | `--config RUTA` | ruta YAML | Archivo de configuración |
 | `--catalog RUTA` | ruta YAML | Catálogo alternativo |
-| `--output-dir DIR` | directorio | Carpeta de salida CPT (la usa `convert`); por defecto el directorio actual |
+| `--output-dir DIR` | directorio | Carpeta de salida CPT; por defecto `output/<modelo>` en `convert` y `output/ensemble` en `ensemble` |
 | `--log-level NIVEL` | DEBUG, INFO, WARNING, ERROR, CRITICAL | Nivel de log |
 | `--log-file RUTA` | archivo | Archivo de log |
 | `--json` | — | Salida JSON |
@@ -357,7 +380,7 @@ Estos flags aplican a `download`, `list-models`, `describe-model`, `inspect`,
 
 | Flag | Valores | Efecto |
 | :-- | :-- | :-- |
-| `--model ID` | `ecmwf-seas5` | Modelo del catálogo |
+| `--model ID` | `ecmwf`, `ukmo`, `eccc` | Modelo del catálogo |
 | `--region AREA` | `global`, `colombia`, `N,W,S,E` | Región a descargar; por defecto `global` |
 | `--dest DIR` | directorio | Carpeta de caché; por defecto el directorio actual (`--destination`, `--cache-dir` son alias) |
 | `--leads LISTA` | `1-6`, `1,3,5` | Plazos para ambos productos; por defecto `1-6` |
@@ -377,23 +400,57 @@ descarga ambos productos. Si omite `--leads`, usa `1-6`.
 
 | Flag | Valores | Efecto |
 | :-- | :-- | :-- |
-| `--model ID` | `ecmwf-seas5` | Modelo del catálogo |
+| `--model ID` | `ecmwf`, `ukmo`, `eccc` | Modelo del catálogo (**obligatorio**) |
 | `--hindcast-file RUTA` | archivo `.nc` | Usa un hindcast local (no descarga) |
 | `--forecast-file RUTA` | archivo `.nc` | Usa un forecast local (no descarga) |
 | `--dest DIR` | directorio | Carpeta de caché si auto-descarga; por defecto el directorio actual |
 | `--region AREA` | `global`, `colombia`, `N,W,S,E` | Región de conversión; por defecto `global` |
-| `--variables LISTA` | lista | Variables a convertir |
-| `--leads LISTA` | `1-6`, `1,3,5` | Plazos compartidos |
+| `--variables LISTA` | lista | Variables a convertir (**obligatorio**) |
+| `--layout VALOR` | `leads`, `monthly` | `leads` (por defecto): X con un campo por lead 1–6 y Z de un solo campo; `monthly`: serie mensual X/Z |
+| `--leads LISTA` | `1-6`, `1,3,5` | Plazos compartidos; por defecto `1-6` |
 | `--hindcast-leads LISTA` | igual | Plazos solo para X |
 | `--forecast-leads LISTA` | igual | Plazos solo para Z |
-| `--hindcast-init-month VALOR` | `current`, `1`..`12`, `all` | Mes de inicialización del hindcast; por defecto `current` |
+| `--hindcast-init-month VALOR` | `current`, `1`..`12`, `all` | Mes de inicialización del hindcast; con `leads` se fuerza `all` |
+| `--lagged` | — | Solo con `--layout monthly`: X mensual promediado (12 bloques por año) |
 | `--partition VALOR` | `both`, `x`, `z`, `single` | Archivos CPT a generar; por defecto `both` |
+| `--output-dir DIR` | directorio | Carpeta de salida; por defecto `output/<modelo>` (se crea) |
 | `--timeout SEGUNDOS` | entero | Timeout de red si auto-descarga |
 | `--retries N` | entero | Reintentos si auto-descarga |
 
-Si omite `--variables`, convierte las variables comunes/disponibles. Si omite
-`--partition`, usa `both`. Si omite `--leads`, usa `1-6`. Si omite
-`--hindcast-init-month`, usa `current`.
+`--model` y `--variables` son obligatorios. Si omite `--partition`, usa
+`both`; si omite `--leads`, usa `1-6`; si omite `--region`, usa `global`.
+
+Con el layout `leads` (por defecto), el mes objetivo es **siempre el mes de
+referencia actual** y el X se escribe con **6 campos**, uno por lead 1–6, todos
+con el mismo `cpt:T` y distinto `cpt:S`/`cpt:L`. El Z es un **único campo** para
+ese mes. Ejemplo:
+
+```bash
+python3 prometeo convert --model ecmwf --variables t2m
+```
+
+escribe en `output/ecmwf/`:
+
+```text
+ecmwf_t2m_x_<años>_m11_leads1-6_global_<rejilla>.cpt
+ecmwf_t2m_z_2026-11_m11_single_global_<rejilla>.cpt
+```
+
+Con `--layout monthly --lagged`, el X es un promedio retrasado: cada mes
+objetivo (enero…diciembre) promedia todos los leads e inicializaciones que lo
+alcanzan (hasta 6 fuentes: el propio mes con plazo 1 más los plazos 2–6 de los
+cinco meses anteriores). El archivo X resultante tiene **12 bloques por año**
+(una serie mensual regular) y se llama
+`<modelo>_<variable>_x_<años>_monthly_<área>_<rejilla>.cpt`.
+
+El Z también se escribe como serie mensual: desde enero del año de referencia
+hasta el último plazo. Los meses reales (referencia…último plazo) llevan el
+pronóstico; los meses anteriores llevan `-999` para completar el primer año.
+Así CPT+ reconoce ambos archivos como mensuales.
+
+En CPT+ active **Permit Monthly Analyses** (opción `548`), use **Data Limits**
+para el dominio, fije el inicio del Z en el mes de referencia y el número de
+pronósticos igual al número de plazos.
 
 ### 8.4 `inspect` y `validate`
 
@@ -405,9 +462,20 @@ Si omite `--variables`, convierte las variables comunes/disponibles. Si omite
 | `--init-end YYYY-MM` | fecha | Última inicialización |
 | `--region AREA` | `global`, `colombia`, `N,W,S,E` | Región a revisar |
 | `--members LISTA` | enteros | Miembros del ensamble |
-| `--model ID` | solo en `validate` | Modelo del catálogo |
+| `--model ID` | `ecmwf`, `ukmo`, `eccc` | Modelo del catálogo |
 
-### 8.5 Muchas variables en un solo comando
+### 8.5 `ensemble`
+
+| Flag | Valores | Efecto |
+| :-- | :-- | :-- |
+| `--inputs LISTA` | rutas CPT separadas por coma | Archivos a promediar (mínimo 2) |
+| `--output RUTA` | archivo `.cpt` | Archivo de salida; por defecto `output/ensemble/<nombre>.cpt` |
+
+`ensemble` detecta automáticamente el layout: si los X tienen `cpt:nfields=6`,
+promedia cada lead; si es un Z de un solo campo, usa el promedio simple. La
+carpeta de salida se crea automáticamente.
+
+### 8.6 Muchas variables en un solo comando
 
 `--variables` acepta una lista separada por comas. **No** hace falta ejecutar un
 comando por variable.
@@ -428,8 +496,8 @@ archivos locales y una lista de variables:
 
 ```bash
 python3 prometeo convert \
-  --hindcast-file ./data/ecmwf-seas5/hindcast_..._t2m-tprate-u10-v10-msnsrf.nc \
-  --forecast-file ./data/ecmwf-seas5/forecast_..._t2m-tprate-u10-v10-msnsrf.nc \
+  --hindcast-file ./data/ecmwf/hindcast_..._t2m-tprate-u10-v10-msnsrf.nc \
+  --forecast-file ./data/ecmwf/forecast_..._t2m-tprate-u10-v10-msnsrf.nc \
   --region 10,-75,0,-70 \
   --variables t2m,tprate \
   --leads 1-6 \
@@ -470,7 +538,7 @@ mismo tiempo. Cada uno acepta una sola ruta.
 ### NetCDF
 
 ```text
-<CACHE>/ecmwf-seas5/
+<CACHE>/ecmwf/
   hindcast_monthly_mean_1981-2016_allmonths_leads1-6_<area>_<variables>.nc
   forecast_ensemble_mean_YYYY-MM_monthMM_leads1-6_<area>_<variables>.nc
 ```
@@ -480,9 +548,9 @@ Cada NetCDF tiene un manifiesto `.nc.json` con checksum, tamaño y petición.
 ### CPT
 
 ```text
-ecmwf-seas5_<variable>_x_1981-2016_leads1-6_<area>_<rejilla>.cpt
-ecmwf-seas5_<variable>_z_YYYY-MM_leads1-6_<area>_<rejilla>.cpt
-ecmwf-seas5_<variable>_xz_1981-2016_YYYY-MM_leads1-6_<area>_<rejilla>.cpt
+ecmwf_<variable>_x_1981-2016_leads1-6_<area>_<rejilla>.cpt
+ecmwf_<variable>_z_YYYY-MM_leads1-6_<area>_<rejilla>.cpt
+ecmwf_<variable>_xz_1981-2016_YYYY-MM_leads1-6_<area>_<rejilla>.cpt
 ```
 
 - `_x` = hindcast, para entrenamiento.
@@ -494,6 +562,25 @@ Con la configuración por defecto (`1981–2016`, plazos `1-6`):
 - X: **216 bloques** = 36 años × 6 plazos.
 - Z: **6 bloques** = 6 plazos de un mes de referencia.
 - XZ: **222 bloques**.
+
+Con `--lagged` los nombres usan `monthly` y los bloques son mensuales:
+
+```text
+<modelo>_<variable>_x_<años>_monthly_<área>_<rejilla>.cpt
+<modelo>_<variable>_z_YYYY-MM_monthly_<área>_<rejilla>.cpt
+```
+
+- X: 12 bloques por año (serie mensual regular).
+- Z: desde enero del año de referencia hasta el último plazo; con una
+  inicialización de noviembre son 16 bloques (6 con pronóstico y 10 con
+  `-999` para completar el primer año).
+
+Con `ensemble`, el nombre lo decide `--output`; por convención:
+
+```text
+ensemble_<modelo1>+<modelo2>+<modelo3>_<variable>_x_<años>_monthly_<área>_<rejilla>.cpt
+ensemble_<modelo1>+<modelo2>+<modelo3>_<variable>_z_YYYY-MM_monthly_<área>_<rejilla>.cpt
+```
 
 ---
 
@@ -568,8 +655,8 @@ python3 prometeo convert \
 
 ```bash
 python3 prometeo convert \
-  --hindcast-file ./data/ecmwf-seas5/hindcast_..._global_t2m.nc \
-  --forecast-file ./data/ecmwf-seas5/forecast_..._global_t2m.nc \
+  --hindcast-file ./data/ecmwf/hindcast_..._global_t2m.nc \
+  --forecast-file ./data/ecmwf/forecast_..._global_t2m.nc \
   --region 10,-75,0,-70 \
   --variables t2m \
   --leads 1-6 \
@@ -580,8 +667,8 @@ python3 prometeo convert \
 
 ```bash
 python3 prometeo convert \
-  --hindcast-file ./data/ecmwf-seas5/hindcast_..._global_t2m.nc \
-  --forecast-file ./data/ecmwf-seas5/forecast_..._global_t2m.nc \
+  --hindcast-file ./data/ecmwf/hindcast_..._global_t2m.nc \
+  --forecast-file ./data/ecmwf/forecast_..._global_t2m.nc \
   --region 10,-75,0,-70 \
   --variables t2m \
   --leads 1 \
@@ -593,7 +680,7 @@ python3 prometeo convert \
 ```bash
 python3 prometeo convert \
   --partition z \
-  --forecast-file ./data/ecmwf-seas5/forecast_..._global_t2m.nc \
+  --forecast-file ./data/ecmwf/forecast_..._global_t2m.nc \
   --region 10,-75,0,-70 \
   --variables t2m \
   --leads 1-6 \
@@ -603,8 +690,8 @@ python3 prometeo convert \
 ### 12.6 Inspeccionar y validar
 
 ```bash
-python3 prometeo inspect ./data/ecmwf-seas5/hindcast_..._global_t2m.nc
-python3 prometeo validate ./data/ecmwf-seas5/hindcast_..._global_t2m.nc \
+python3 prometeo inspect ./data/ecmwf/hindcast_..._global_t2m.nc
+python3 prometeo validate ./data/ecmwf/hindcast_..._global_t2m.nc \
   --variables t2m --leads 1-6 --json
 ```
 
@@ -618,6 +705,18 @@ python3 prometeo convert \
   --leads 1-6 \
   --output-dir ./cpt-colombia \
   --json
+```
+
+### 12.8 Ensamble multi-modelo desde CPT
+
+```bash
+python3 prometeo ensemble \
+  --inputs ecmwf_t2m_x_monthly.cpt,ukmo_t2m_x_monthly.cpt,eccc_t2m_x_monthly.cpt \
+  --output ensemble_ecmwf+ukmo+eccc_t2m_x_monthly.cpt
+
+python3 prometeo ensemble \
+  --inputs ecmwf_t2m_z_monthly.cpt,ukmo_t2m_z_monthly.cpt,eccc_t2m_z_monthly.cpt \
+  --output ensemble_ecmwf+ukmo+eccc_t2m_z_monthly.cpt
 ```
 
 ---
@@ -637,12 +736,17 @@ O defina `CDSAPI_URL` y `CDSAPI_KEY`.
 Está cargando `_z.cpt` como entrenamiento. Use `_x.cpt` para entrenamiento y
 `_z.cpt` para pronóstico. Z solo tiene 6 fechas.
 
-### “CPT+ se cierra automáticamente”
+### “CPT+ se cierra automáticamente” (Access violation)
 
-Si el archivo se generó con una versión anterior de ProMeteo, regenérelo: faltaba
-la línea obligatoria `cpt:T <fechas>` del formato CPT v10. Las versiones actuales
-la incluyen. Si el archivo es enorme, use una región más pequeña o reduzca los
-plazos (`--leads 1`).
+Regenere el archivo con la versión actual de ProMeteo. CPT+ falla en
+`TIME!SSN2CHAR` por dos detalles del formato ya corregidos: `cpt:S` debe ser
+una fecha completa (`1981-11-01T00:00`), y no se debe escribir la línea
+`cpt:T <fechas>` del formato v10 (el escritor oficial de CPT 19 tampoco la
+escribe). Con plazos 1-6 desde noviembre esa lista mezcla 2, 4 y 6 fechas por
+año y desordena los contadores internos de CPT+.
+
+Si el archivo es enorme, use una región más pequeña o reduzca los plazos
+(`--leads 1`).
 
 ### “CDS devolvió un ZIP con varios NetCDF”
 
@@ -681,7 +785,14 @@ locales.
 
 - No existe `--reference-month`; sin archivos locales, el forecast usa el mes
   actual. El hindcast permite `--hindcast-init-month`.
-- El hindcast se descarga con todos los meses de 1981–2016.
+- El hindcast se descarga con todos los meses disponibles de cada modelo
+  (ECMWF 1981–2016, UKMO 1993–2016 con inicializaciones de abril a diciembre,
+  ECCC 1993–2023).
+- Con `--lagged`, CPT+ requiere activar **Permit Monthly Analyses** (opción
+  `548`) y usar **Data Limits** para el dominio; el Z incluye meses de relleno
+  con `-999`.
+- `ensemble` exige archivos con el mismo campo, unidades, centinela, forma y
+  rejilla; no hace regridding ni conversión de unidades.
 - El hindcast global de `t2m` pesa ~6.8 GB comprimido (~17 GB sin comprimir);
   las cinco variables juntas son varias veces más grandes.
 - El caché guarda un NetCDF por petición.

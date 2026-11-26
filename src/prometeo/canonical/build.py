@@ -15,7 +15,6 @@ No file I/O or CPT formatting happens here.
 from __future__ import annotations
 
 import re
-from typing import Any
 
 import numpy as np
 import xarray as xr
@@ -25,7 +24,7 @@ from prometeo.canonical.dataset import CanonicalDataset
 from prometeo.catalog.models import ModelSpec, VariableSpec
 from prometeo.reader.reader import RawDataset, ReadRequest
 from prometeo.shared.errors import CanonicalError
-from prometeo.shared.timeutils import YearMonth, derive_target_month, parse_year_month
+from prometeo.shared.timeutils import YearMonth, add_months, derive_target_month, parse_year_month
 
 # Canonical physical units required by Sprint 1 (FR-CN-11).
 _CANONICAL_UNITS = {
@@ -49,7 +48,7 @@ _RATE_MPS = {
     "meters per second",
 }
 _RATE_MMPS = {"mm s-1", "mm/s", "mm s^-1", "mm s**-1"}
-_RATE_MMDAY = {"mm day-1", "mm/day", "mm d-1", "mm d^-1", "mm/day"}
+_RATE_MMDAY = {"mm day-1", "mm/day", "mm d-1", "mm d^-1"}
 _WIND_KMH = {"km h-1", "km/h", "km h^-1", "km h**-1"}
 _WIND_KNOTS = {"kt", "knot", "knots"}
 _RADIATION_WM2 = {"w m-2", "w/m2", "w m^-2", "w m**-2", "w/m^2"}
@@ -407,6 +406,149 @@ def build_canonical(
     return CanonicalDataset(stacked, schema_version="1")
 
 
+def average_by_target_period(
+    canonical: CanonicalDataset,
+) -> CanonicalDataset:
+    """Average every source that targets the same month (lagged ensemble).
+
+    ``build_canonical(..., hindcast_init_month='all')`` keeps every
+    initialization month and lead, so each target month appears once per
+    source (up to six: the target month's own lead 1 plus leads 2-6 from the
+    five preceding initialization months).
+
+    This function collapses those duplicates into one value per target month,
+    using equal weights and skipping missing cells.  The result is a monthly
+    canonical series (twelve blocks per year) with a single value per month.
+    """
+    data = canonical.data
+
+    periods = np.asarray(data["target_period"].values).astype(str)
+    if len(set(periods.tolist())) == len(periods):
+        # Nothing to average; still normalise the provenance coordinates.
+        averaged = data
+    else:
+        averaged = data.groupby("target_period").mean(
+            dim="target_period", skipna=True
+        )
+        averaged = averaged.sortby("target_period")
+
+    # Restore variable attributes (units/provenance) and the canonical attrs.
+    for name in averaged.data_vars:
+        averaged[name].attrs = dict(data[name].attrs)
+
+    ordered_periods = [
+        str(value) for value in np.asarray(averaged["target_period"].values).reshape(-1)
+    ]
+    # CPT only recognises monthly sequencing when the first calendar year is
+    # complete.  UKMO, for example, starts in April, so drop the leading
+    # partial year and begin at the next January.
+    if ordered_periods and ordered_periods[0][5:7] != "01":
+        first_year = ordered_periods[0][:4]
+        ordered_periods = [period for period in ordered_periods if period[:4] != first_year]
+        if not ordered_periods:
+            raise CanonicalError(
+                "El hindcast no contiene un año calendario completo.",
+                hint="Se necesita al menos un año con datos desde enero.",
+            )
+        averaged = averaged.sel(target_period=ordered_periods)
+    averaged = averaged.assign_coords(
+        init_time=(
+            "target_period",
+            np.array(
+                [np.datetime64(f"{period}-01") for period in ordered_periods],
+                dtype="datetime64[ns]",
+            ),
+        ),
+        lead=("target_period", np.ones(len(ordered_periods), dtype="int64")),
+    )
+    averaged = averaged.transpose("target_period", "latitude", "longitude")
+
+    attrs = dict(data.attrs)
+    attrs.update(
+        {
+            "lagged_average": "equal",
+            "source_leads": ",".join(
+                str(lead) for lead in sorted({int(v) for v in data["lead"].values})
+            ),
+        }
+    )
+    averaged.attrs = attrs
+
+    result = CanonicalDataset(averaged, canonical.schema_version)
+    validate_canonical(result)
+    return result
+
+
+def pad_forecast_to_monthly(
+    canonical: CanonicalDataset, reference_month: YearMonth
+) -> CanonicalDataset:
+    """Pad a forecast canonical into a complete monthly series.
+
+    CPT recognises monthly sequencing only when the first calendar year has
+    all twelve months.  A forecast issued in November would otherwise be read
+    as two lagged fields (Nov, Dec) and rejected against a monthly X.
+
+    Padding months (January up to the month before the issue) are written as
+    ``-999`` by the CPT writer, with ``cpt:S`` equal to their own month so the
+    target period is never before the initialization.
+    """
+    data = canonical.data
+    real_periods = [
+        str(value) for value in np.asarray(data["target_period"].values).reshape(-1)
+    ]
+    if not real_periods:
+        raise CanonicalError("El forecast no contiene periodos objetivo.")
+    real_set = set(real_periods)
+    last = max(real_periods)
+
+    labels: list[str] = []
+    current = YearMonth(reference_month.year, 1)
+    while str(current) <= last:
+        labels.append(str(current))
+        current = add_months(current, 1)
+
+    shape = (len(labels), int(data.sizes["latitude"]), int(data.sizes["longitude"]))
+    variables: dict[str, tuple[object, ...]] = {}
+    for name, variable in data.data_vars.items():
+        values = np.full(shape, np.nan, dtype="float64")
+        for index, label in enumerate(labels):
+            if label in real_set:
+                values[index] = variable.sel(target_period=label).values
+        variables[name] = (
+            ("target_period", "latitude", "longitude"),
+            values,
+            dict(variable.attrs),
+        )
+
+    init_times: list[object] = []
+    leads: list[int] = []
+    for label in labels:
+        if label in real_set:
+            init_times.append(data["init_time"].sel(target_period=label).values)
+            leads.append(int(data["lead"].sel(target_period=label).values))
+        else:
+            init_times.append(np.datetime64(f"{label}-01"))
+            leads.append(0)
+
+    averaged = xr.Dataset(
+        variables,
+        coords={
+            "target_period": labels,
+            "init_time": ("target_period", np.array(init_times, dtype="datetime64[ns]")),
+            "lead": ("target_period", np.array(leads, dtype="int64")),
+            "latitude": data["latitude"].values,
+            "longitude": data["longitude"].values,
+        },
+    )
+    attrs = dict(data.attrs)
+    attrs["monthly_padding"] = "true"
+    averaged.attrs = attrs
+
+    result = CanonicalDataset(averaged, canonical.schema_version)
+    validate_canonical(result)
+    return result
+
+
 def validate_canonical(canonical: CanonicalDataset) -> None:
     """Validate the minimum canonical invariants for the MVP."""
     data = canonical.data
@@ -590,3 +732,49 @@ def select_partition(
         f"Partición desconocida: {name!r}.",
         hint="Valores válidos: 'both', 'x' (hindcast) o 'z' (forecast).",
     )
+
+
+def select_target_month(
+    canonical: CanonicalDataset, month: int, lead: int | None = None
+) -> CanonicalDataset:
+    """Keep only rows targeting a calendar month.
+
+    When several leads reach the same month (a forecast file usually has one
+    row per lead), the smallest lead is selected.  This is the single-field Z
+    used by the ``leads`` layout.
+    """
+    if not 1 <= int(month) <= 12:
+        raise CanonicalError(
+            f"Mes objetivo inválido: {month!r}.",
+            hint="Use un mes entre 1 y 12.",
+        )
+
+    data = canonical.data
+    targets = np.asarray(data["target_period"].values).astype(str)
+    lead_values = np.asarray(data["lead"].values).astype(int)
+    month_text = f"{int(month):02d}"
+    mask = np.array([period[5:7] == month_text for period in targets])
+    if lead is not None:
+        mask &= lead_values == int(lead)
+
+    indices = np.where(mask)[0]
+    if indices.size == 0:
+        raise CanonicalError(
+            f"El producto no contiene el mes objetivo {month_text}.",
+            hint=(
+                "Use un mes que esté dentro de los plazos disponibles o "
+                "genere el forecast con otro mes de referencia."
+            ),
+        )
+
+    # A forecast can reach the same month from several leads; keep the
+    # shortest lead so the Z remains a single field.
+    if indices.size > 1:
+        shortest = lead_values[indices].min()
+        indices = indices[lead_values[indices] == shortest]
+
+    selected = data.isel(target_period=indices)
+    selected = selected.copy(deep=False)
+    selected.attrs = dict(data.attrs)
+    selected.attrs["target_month"] = month_text
+    return CanonicalDataset(selected, canonical.schema_version)

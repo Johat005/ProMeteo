@@ -136,6 +136,7 @@ def format_model(model: ModelSpec) -> dict[str, object]:
             "time": model.release_time,
         },
         "time_convention": model.time_convention,
+        "hindcast_months": model.hindcast_months,
         "source": model.source,
     }
 

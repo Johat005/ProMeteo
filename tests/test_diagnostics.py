@@ -30,7 +30,7 @@ CATALOG = ROOT / "config" / "models.yaml"
 
 
 def _model():
-    return CatalogRepository.from_path(CATALOG).get_model("ecmwf-seas5")
+    return CatalogRepository.from_path(CATALOG).get_model("ecmwf")
 
 
 def _simple_canonical() -> CanonicalDataset:

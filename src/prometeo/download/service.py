@@ -289,7 +289,7 @@ class DownloadService:
         self,
         reference_month: YearMonth,
         *,
-        model_id: str = "ecmwf-seas5",
+        model_id: str = "ecmwf",
         variables: str | Sequence[str] | None = None,
         separate: bool = False,
         area: tuple[float, float, float, float] = GLOBAL_AREA,

@@ -9,9 +9,10 @@ canonical layer, never here.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -264,7 +265,11 @@ def validate_config(config: AppConfig) -> None:
         path = _ensure_path(getattr(config, name), name)
         if path.exists() and not path.is_dir():
             raise ConfigurationError(f"'{name}' debe ser un directorio: {path}")
-        parent = path if path.exists() else path.parent
+        # Walk up to the nearest existing parent so nested output directories
+        # such as output/ecmwf/ can be created automatically.
+        parent = path
+        while not parent.exists() and parent != parent.parent:
+            parent = parent.parent
         if not os.access(parent, os.W_OK):
             raise ConfigurationError(
                 f"El directorio no es escribible: {parent}",

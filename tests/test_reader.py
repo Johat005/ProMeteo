@@ -58,6 +58,67 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(layout.lead, "lead")
 
 
+    def test_ukmo_indexing_time_is_discovered(self) -> None:
+        """UKMO GloSea6 hindcasts name the init axis indexing_time."""
+        import xarray as xr
+
+        dataset = xr.Dataset(
+            {
+                "t2m": (
+                    ("number", "indexing_time", "forecastMonth", "latitude", "longitude"),
+                    np.zeros((2, 1, 1, 2, 2), dtype="float32"),
+                )
+            },
+            coords={
+                "number": [0, 1],
+                "indexing_time": np.array(["1993-11-01"], dtype="datetime64[ns]"),
+                "forecastMonth": [1],
+                "latitude": [1.0, 0.0],
+                "longitude": [0.0, 1.0],
+            },
+        )
+        layout = discover_layout(dataset)
+        self.assertEqual(layout.init_time, "indexing_time")
+        self.assertEqual(layout.lead, "forecastMonth")
+        self.assertEqual(layout.member, "number")
+
+    def test_ukmo_style_file_reads_end_to_end(self) -> None:
+        """A hindcast with indexing_time survives the full read selection."""
+        import xarray as xr
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ukmo.nc"
+            dataset = xr.Dataset(
+                {
+                    "t2m": (
+                        ("number", "indexing_time", "forecastMonth", "latitude", "longitude"),
+                        np.zeros((2, 2, 2, 2, 2), dtype="float32"),
+                        {"units": "K"},
+                    )
+                },
+                coords={
+                    "number": [0, 1],
+                    "indexing_time": np.array(
+                        ["1993-11-01", "1994-11-01"], dtype="datetime64[ns]"
+                    ),
+                    "forecastMonth": [1, 2],
+                    "latitude": [1.0, 0.0],
+                    "longitude": [0.0, 1.0],
+                },
+            )
+            dataset.to_netcdf(path)
+            dataset.close()
+
+            raw = read_netcdf(
+                ReadRequest(files=(path,), variables=("t2m",), leads=(1, 2))
+            )
+            try:
+                self.assertEqual(raw.layout.init_time, "indexing_time")
+                self.assertEqual(raw.data.sizes["indexing_time"], 2)
+            finally:
+                raw.close()
+
+
 class ReadTests(unittest.TestCase):
     """Verify raw selection without unit conversion or reordering."""
 

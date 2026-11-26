@@ -248,9 +248,14 @@ def build_request(
     _validate_area(area)
 
     if target == "hindcast":
-        # Hindcast is a fixed historical reforecast: all years, all months.
+        # Hindcast is the fixed historical reforecast: all years.  Most centres
+        # archive every initialization month; on-demand systems (e.g. UKMO
+        # GloSea6) only produce the requested reference month.
         years = model.hindcast_years
-        months = tuple(range(1, 13))
+        if model.hindcast_months == "current":
+            months = (reference_month.month,)
+        else:
+            months = tuple(range(1, 13))
     else:
         # Forecast is operational: only the current reference year and month.
         years = (reference_month.year, reference_month.year)

@@ -41,7 +41,7 @@ The implementation follows the project rule that a layer only imports downward.
 | `setup.sh` | One-time Linux/macOS setup: create `.venv`, install dependencies, verify |
 | `docs/windows-guide.md` | Native Windows setup, credentials, paths and tests |
 | `PROMETEO_AI_GUIDE.md` | Self-contained command guide for AI assistants |
-| `config/models.yaml` | Real `ecmwf-seas5` catalog entry |
+| `config/models.yaml` | Real `ecmwf` catalog entry |
 | `src/prometeo/shared/errors.py` | Exception hierarchy, exit codes, safe error formatting |
 | `src/prometeo/shared/config.py` | `AppConfig`, YAML config loading, CLI override merge, validation |
 | `src/prometeo/shared/io.py` | Atomic writes, SHA-256, directory creation, safe filenames |
@@ -51,10 +51,11 @@ The implementation follows the project rule that a layer only imports downward.
 | `src/prometeo/catalog/repository.py` | YAML parsing/validation and `CatalogRepository` |
 | `src/prometeo/reader/reader.py` | Lazy NetCDF opening, layout discovery, concatenation, raw selection and inspection |
 | `src/prometeo/canonical/dataset.py` | Canonical dataset wrapper, variable lookup and JSON summary |
-| `src/prometeo/canonical/build.py` | Ensemble mean, units, longitude normalization, target periods, X/Z split |
+| `src/prometeo/canonical/build.py` | Ensemble mean, units, longitude normalization, target periods, X/Z split, monthly lagged average and padded monthly Z |
 | `src/prometeo/cpt/mapping.py` | Canonical-to-CPT field names, units and transformations |
 | `src/prometeo/cpt/writer.py` | Deterministic CPT rendering, streaming and atomic write |
 | `src/prometeo/cpt/validator.py` | Structural CPT+ v10 validation |
+| `src/prometeo/cpt/ensemble.py` | Equal-weight CPT-file averaging with automatic period intersection |
 | `src/prometeo/diagnostics/findings.py` | Severity, findings and diagnostic report |
 | `src/prometeo/diagnostics/checks.py` | File and canonical checks with sampled data quality |
 | `src/prometeo/diagnostics/engine.py` | Check execution and conversion gate |
@@ -87,7 +88,7 @@ The implementation follows the project rule that a layer only imports downward.
 
 The Sprint 1 model catalog. It now contains one complete model entry:
 
-- Model id: `ecmwf-seas5`
+- Model id: `ecmwf`
 - Centre: `ecmwf`
 - System: `51`
 - Dataset: `seasonal-monthly-single-levels`
@@ -430,6 +431,16 @@ tprate:
    descending (north → south) so X and Z always share the same row order.
 7. Stacks `init_time × lead` into `target_period` and derives each label with
    `derive_target_month` (`cpt:T = init + (forecastMonth - 1)`).
+
+With `convert --lagged`:
+
+- `average_by_target_period()` collapses every initialization/lead that targets
+  the same month into one value (equal weights, `skipna`), drops a leading
+  partial year so CPT recognises the monthly sequence, and produces a
+  12-blocks-per-year X.
+- `pad_forecast_to_monthly()` expands the forecast to a monthly series from
+  January of the reference year to the last lead month; months before the issue
+  are `-999` with `cpt:S` equal to their own month (`S ≤ T`).
 8. Records provenance: model, centre, system, product type, reference month,
    hindcast init month, source files, ensemble size, tool version.
 9. Provides `partition_canonical()` (X before cutoff, Z from cutoff) and
@@ -479,10 +490,14 @@ may need chunking or per-slice processing.
 
 `cpt/writer.py`:
 
-- `render_cpt()` renders the namespace, `cpt:nfields=1`, the mandatory
-  `cpt:T <date> <date> ...` date-list line, and one block per target period.
-- Each block header contains `cpt:field`, `cpt:S`, `cpt:T`, `cpt:nrow`,
-  `cpt:ncol`, `cpt:row=Y`, `cpt:col=X`, `cpt:units` and `cpt:missing=-999`.
+- `render_cpt()` renders the namespace, `cpt:nfields=1` and one block per target
+  period. It does **not** write the legacy `cpt:T <date> ...` date-list line:
+  CPT 19's own writer omits it and the reader derives years/lags from the block
+  headers.
+- Each block header contains `cpt:field`, a **full** `cpt:S`
+  (`YYYY-MM-DDT00:00`), `cpt:T`, `cpt:nrow`, `cpt:ncol`, `cpt:row=Y`,
+  `cpt:col=X`, `cpt:units` and `cpt:missing=-999`. CPT+ labels seasons from
+  `cpt:S`, so a month-only value makes it fail.
 - The longitude line is repeated per block; each row is
   `latitude + ncol values`.
 - Coordinates use 2 decimals, values use 4 decimals, missing uses exactly
@@ -492,13 +507,24 @@ may need chunking or per-slice processing.
 
 `cpt/validator.py`:
 
-- Checks the exact namespace, `cpt:nfields=1`, the mandatory `cpt:T` date-list
-  line, required tags, unique `cpt:T`, `cpt:missing=-999`, non-empty units,
-  positive `nrow`/`ncol`, the longitude line width, every data-row width,
-  numeric/finite values and truncation.
-- Verifies that the date-list count and order match the data blocks.
+- Checks the exact namespace, `cpt:nfields=1`, the optional legacy `cpt:T`
+  date-list line, required tags, unique `cpt:T`, `cpt:missing=-999`, non-empty
+  units, positive `nrow`/`ncol`, the longitude line width, every data-row
+  width, numeric/finite values and truncation.
+- Requires `cpt:S` to be a complete date when present (`start-date`).
+- Verifies the date-list count and order only when that line is present.
 - `CPTValidationReport.valid` and `to_dict()` provide machine-readable results.
 - `validate_cpt(path)` validates a file from disk.
+
+`cpt/ensemble.py`:
+
+- `read_cpt(path)` parses any CPT v10+ gridded file (optional legacy date-list
+  line accepted) into blocks keyed by `cpt:T`; missing values become `NaN`.
+- Requires matching field, units, missing sentinel, shape and identical
+  latitude/longitude arrays across inputs.
+- `ensemble_cpt_files(inputs, output)` intersects the target periods, averages
+  each cell with equal weights (`NaN` skipped, all-missing stays missing),
+  normalises `cpt:S` to a full date, writes atomically and validates the output.
 
 ### Why
 
@@ -588,7 +614,7 @@ unverified against CPT+ v10; the formal acceptance test is still pending.
   `cache_dir`, otherwise the current working directory.  A default run from
   `/srv/prometeo` therefore writes:
   ```text
-  /srv/prometeo/ecmwf-seas5/...
+  /srv/prometeo/ecmwf/...
   ```
   A server normally sets an explicit destination such as
   `/var/lib/prometeo/cache`.
@@ -680,7 +706,7 @@ dry-run or cache hit never constructs it.
     6. builds and atomically writes the `.json` manifest;
     7. returns a `DownloadResult`;
   - `download_products(reference_month, ...)`:
-    - resolves `ecmwf-seas5`;
+    - resolves `ecmwf`;
     - uses **all five catalog variables** by default;
     - produces one request per selected product (`hindcast` then `forecast` by
       default);
@@ -742,7 +768,7 @@ dry-run or cache hit never constructs it.
 - `configure` prompts for the CDS URL/key and writes `~/.cdsapirc` with `0600`
   via `write_credentials()`; it does not load the catalog or download data.
 - `download` accepts:
-  - `--model` (default `ecmwf-seas5`);
+  - `--model` (default `ecmwf`);
   - `--dest` / `--destination` / `--cache-dir` (download directory; defaults to
     the current working directory);
   - `--region` (`global` by default, `colombia`, or raw `N,W,S,E`);
@@ -850,7 +876,7 @@ prometeo download --dry-run --json
 
 ```bash
 python3 prometeo validate FILE [FILE ...] \
-  --model ecmwf-seas5 \
+  --model ecmwf \
   --variables t2m,tprate \
   --leads 1-6 \
   --init-start 1981-01 --init-end 2016-12 \
@@ -912,8 +938,8 @@ defaults to `Path.cwd()`).
 Names encode model, variable, partition, period, leads, area label and grid, e.g.:
 
 ```text
-ecmwf-seas5_t2m_x_1981-2016_leads1-6_global_180x360.cpt
-ecmwf-seas5_t2m_z_2026-11_leads1-6_global_180x360.cpt
+ecmwf_t2m_x_1981-2016_leads1-6_global_180x360.cpt
+ecmwf_t2m_z_2026-11_leads1-6_global_180x360.cpt
 ```
 
 When inputs are local and no `--region` is supplied, the area label is inferred
@@ -1052,7 +1078,7 @@ real `CDSClient` implements.
 ### What
 
 - Captures stdout/stderr and runs the real `main()` function.
-- Verifies `list-models --json` returns the `ecmwf-seas5` entry.
+- Verifies `list-models --json` returns the `ecmwf` entry.
 - Verifies `describe-model --json` includes products, years and variables.
 - Verifies an unknown model returns exit code `1` with a clear message.
 - Verifies `download --dry-run`:
@@ -1142,9 +1168,9 @@ decisions and prevent accidental changes from silently altering CPT calibration.
   February, NaN → `-999`, return tuple.
 - Formatting: month normalization, 4-decimal values, exact `-999`, rejection of
   infinite values.
-- Rendering: namespace, `nfields=1`, the mandatory `cpt:T` date list, block
-  count, `cpt:T`/`cpt:S`, dimensions, units, missing sentinel, determinism,
-  explicit variable selection when the canonical object has several.
+- Rendering: namespace, `nfields=1`, block count, `cpt:T`/full `cpt:S`,
+  dimensions, units, missing sentinel, determinism, explicit variable selection
+  when the canonical object has several.
 - Writing: atomic file creation, validation of the output, byte-for-byte
   equality with `render_cpt`.
 - Validator: wrong namespace, wrong `nfields`, missing or mismatched date list,

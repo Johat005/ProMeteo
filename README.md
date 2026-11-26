@@ -13,11 +13,11 @@ El proyecto está organizado como un **monolito modular por capas**. El Sprint 1
 prevé una única ruta de conversión:
 
 ```text
-NetCDF C3S (ECMWF SEAS5, system 51)
+NetCDF C3S (ECMWF SEAS5, UKMO GloSea6, ECCC GEM5.2-NEMO)
   → descarga / lectura
   → diagnóstico
   → objeto canónico
-  → un archivo CPT+ v10 por variable
+  → un archivo CPT+ v10 por variable y modelo
 ```
 
 La descarga, el catálogo, las utilidades transversales, la lectura de NetCDF, el
@@ -57,7 +57,7 @@ bash setup.sh
 python3 prometeo configure
 
 python3 prometeo list-models
-python3 prometeo describe-model ecmwf-seas5
+python3 prometeo describe-model ecmwf
 python3 prometeo download --dry-run
 
 # Prueba real mínima: un producto, una variable, un plazo y una región pequeña
@@ -71,6 +71,11 @@ python3 prometeo validate archivo.nc --json
 # Convertir hindcast y forecast a CPT (regional; descarga automática si faltan)
 python3 prometeo convert \
   --partition both --region colombia --variables t2m --leads 1-6
+
+# Ensamble multi-modelo a partir de los CPT ya generados
+python3 prometeo ensemble \
+  --inputs ecmwf_t2m_x_monthly.cpt,ukmo_t2m_x_monthly.cpt,eccc_t2m_x_monthly.cpt \
+  --output ensemble_t2m_x_monthly.cpt
 ```
 
 `bash setup.sh` crea `.venv`, instala las dependencias y verifica el lanzador.
@@ -113,13 +118,13 @@ Los flags `--only`, `--variables`, `--leads`, `--hindcast-leads`,
 `--forecast-leads`, `--region`, `--timeout` y `--retries` permiten reducir el
 alcance y los recursos de una prueba. `--dry-run` no accede a la red.
 
-`convert` escribe por defecto dos archivos por variable (`_x.cpt` y `_z.cpt`) en
-el directorio actual. Use `--output-dir` para cambiarlo y `--partition` para
-elegir `both`, `x`, `z` o `single`.
+`convert` escribe por defecto en `output/<modelo>/` (la carpeta se crea
+automáticamente): un X con un campo por lead 1–6 y un Z de un solo campo. Use
+`--layout monthly` para la serie mensual X/Z anterior, `--output-dir` para
+cambiar la carpeta y `--partition` para elegir `both`, `x` o `z`.
 
-En CPT+ use `_x.cpt` como hindcast/entrenamiento y `_z.cpt` como pronóstico.
-`_z.cpt` solo no sirve como entrenamiento: contiene únicamente las 6 fechas de
-los plazos y CPT+ responderá “insufficient number of dates”.
+En CPT+ use el X de leads como hindcast/entrenamiento y el Z single como
+pronóstico del mes actual.
 
 Con el entorno virtual activo (`source .venv/bin/activate`) o el paquete
 instalado en un entorno que esté en `PATH`, use `prometeo ...` directamente
@@ -133,7 +138,7 @@ ProMeteo/
 ├── setup.sh                 # Instalación única Linux/macOS: .venv + dependencias
 ├── PROMETEO_AI_GUIDE.md     # Guía para asistentes de IA (flags y comandos)
 ├── config/
-│   └── models.yaml          # Catálogo de modelos (ECMWF SEAS5 system 51)
+│   └── models.yaml          # Catálogo de modelos (ecmwf, ukmo, eccc)
 ├── docs/
 │   ├── architecture.md      # Arquitectura y reglas de dependencia
 │   ├── user-manual.md       # Manual de usuario y operación
@@ -172,7 +177,7 @@ contiene lógica científica ni de formato.
 - [x] Entidades tipadas del catálogo, peticiones, hallazgos y datasets.
 - [x] Constantes y enums iniciales.
 - [x] `shared/`: errores, configuración, logging, E/S atómica y tiempo.
-- [x] `catalog/`: catálogo YAML validado (ECMWF SEAS5 system 51).
+- [x] `catalog/`: catálogo YAML validado (`ecmwf`, `ukmo`, `eccc`).
 - [x] `download/`: peticiones CDS, caché y manifiestos.
 - [x] `reader/`: apertura perezosa, descubrimiento de layout, concatenación y selección.
 - [x] `canonical/`: promedio del ensamble, longitud, periodos objetivo, unidades y partición X/Z.
@@ -184,6 +189,7 @@ contiene lógica científica ni de formato.
 - [x] `PROMETEO_AI_GUIDE.md`: guía autocontenida para asistentes de IA.
 - [x] Pruebas offline de `shared/`, `catalog/`, `download/`, `reader/`, `canonical/`, `cpt/`, `diagnostics/` y CLI.
 - [x] `convert`: auto-descarga, X/Z, `--partition`, `--hindcast-init-month`, compuerta y `--force`.
+- [x] `ensemble`: promedio de archivos CPT compatibles con intersección de periodos y omisión de `-999`.
 
 ## Revisión rápida
 
@@ -214,9 +220,10 @@ En Windows use el intérprete del entorno virtual:
 
 ## Fuera de alcance
 
-ECCC, UK Met Office, NMME, ensamble multi-modelo, agregación estacional, CPT
-probabilístico, `catalog sync` y archivos multi-campo. La estructura permite
-agregarlos sin reescribir el núcleo.
+NMME, agregación estacional, CPT probabilístico, `catalog sync` y archivos
+multi-campo. El ensamble multi-modelo ya está implementado como un comando
+separado que promedia archivos CPT (`prometeo ensemble`), no dentro del
+conversor. La estructura permite agregar lo demás sin reescribir el núcleo.
 
 ## Licencia
 

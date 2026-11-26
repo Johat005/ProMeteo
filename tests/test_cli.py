@@ -32,17 +32,19 @@ class CatalogCommandTests(unittest.TestCase):
     """Verify list-models and describe-model."""
 
     def test_list_models_json(self) -> None:
-        """The catalog must expose the Sprint 1 model as JSON."""
+        """The catalog must expose every C3S model as JSON."""
         code, out, err = run_cli(["list-models", "--json"])
         self.assertEqual(code, 0, err)
 
         payload = json.loads(out)
-        self.assertEqual(len(payload), 1)
-        self.assertEqual(payload[0]["id"], "ecmwf-seas5")
+        self.assertEqual(
+            {model["id"] for model in payload},
+            {"ecmwf", "ukmo", "eccc"},
+        )
 
     def test_describe_model_json(self) -> None:
         """describe-model must include variables, products and years."""
-        code, out, err = run_cli(["describe-model", "ecmwf-seas5", "--json"])
+        code, out, err = run_cli(["describe-model", "ecmwf", "--json"])
         self.assertEqual(code, 0, err)
 
         payload = json.loads(out)
@@ -63,7 +65,7 @@ class CatalogCommandTests(unittest.TestCase):
         """Without --json, the command prints one compact line per model."""
         code, out, err = run_cli(["list-models"])
         self.assertEqual(code, 0, err)
-        self.assertIn("ecmwf-seas5", out)
+        self.assertIn("ecmwf", out)
 
 
 class DownloadCommandTests(unittest.TestCase):

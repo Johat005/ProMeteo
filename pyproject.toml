@@ -17,6 +17,9 @@ dependencies = [
     "xarray>=2023.1",
 ]
 
+[project.urls]
+Repository = "https://github.com/Johat005/ProMeteo"
+
 [project.optional-dependencies]
 dev = [
     "mypy>=1.10",
@@ -27,9 +30,6 @@ dev = [
 
 [project.scripts]
 prometeo = "prometeo.cli.main:main"
-
-[project.urls]
-Repository = "https://github.com/Johat005/ProMeteo"
 
 [tool.setuptools.packages.find]
 where = ["src"]

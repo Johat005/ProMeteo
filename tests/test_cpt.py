@@ -22,6 +22,7 @@ from prometeo.cpt.validator import validate_cpt, validate_text
 from prometeo.cpt.writer import (
     _format_month,
     _format_number,
+    _format_start,
     render_cpt,
     write_cpt,
 )
@@ -119,6 +120,20 @@ class FormattingTests(unittest.TestCase):
             _format_month(np.datetime64("2026-11-01")), "2026-11"
         )
 
+    def test_format_start_is_a_complete_date(self) -> None:
+        """CPT+ needs a full start date; month-only values crash its seasons."""
+        self.assertEqual(
+            _format_start(YearMonth(2026, 11)), "2026-11-01T00:00"
+        )
+        self.assertEqual(_format_start("2026-11"), "2026-11-01T00:00")
+        self.assertEqual(
+            _format_start(np.datetime64("2026-11-01")), "2026-11-01T00:00"
+        )
+        self.assertEqual(
+            _format_start(np.datetime64("2026-11-01T00:00:00.000000000")),
+            "2026-11-01T00:00",
+        )
+
     def test_format_number(self) -> None:
         self.assertEqual(_format_number(float("nan")), "-999")
         self.assertEqual(_format_number(1.23456), "1.2346")
@@ -138,16 +153,17 @@ class RenderTests(unittest.TestCase):
 
         self.assertEqual(lines[0], NAMESPACE)
         self.assertEqual(lines[1], "cpt:nfields=1")
-        self.assertEqual(lines[2], "cpt:T 2026-11 2026-12")
-        self.assertIn("cpt:field=t2m", lines[3])
-        self.assertIn("cpt:S=2026-11", lines[3])
-        self.assertIn("cpt:T=2026-11", lines[3])
-        self.assertIn("cpt:nrow=2", lines[3])
-        self.assertIn("cpt:ncol=3", lines[3])
-        self.assertIn("cpt:units=C", lines[3])
-        self.assertIn("cpt:missing=-999", lines[3])
+        # CPT 19's own writer omits the legacy v10 date-list line.
+        self.assertFalse(any(line.startswith("cpt:T ") for line in lines))
+        self.assertIn("cpt:field=t2m", lines[2])
+        self.assertIn("cpt:S=2026-11-01T00:00", lines[2])
+        self.assertIn("cpt:T=2026-11", lines[2])
+        self.assertIn("cpt:nrow=2", lines[2])
+        self.assertIn("cpt:ncol=3", lines[2])
+        self.assertIn("cpt:units=C", lines[2])
+        self.assertIn("cpt:missing=-999", lines[2])
 
-        # Two blocks of 2 rows each, plus 3 header lines and 2 longitudes.
+        # Two blocks of 2 rows each, plus 2 header lines and 2 longitudes.
         blocks = [line for line in lines if line.startswith("cpt:field=")]
         self.assertEqual(len(blocks), 2)
         self.assertIn("cpt:T=2026-12", text)
@@ -228,33 +244,38 @@ class ValidatorTests(unittest.TestCase):
 
     def test_missing_required_tag(self) -> None:
         lines = list(self.lines)
-        lines[3] = lines[3].replace(" cpt:ncol=3,", "")
+        lines[2] = lines[2].replace(" cpt:ncol=3,", "")
         report = validate_text("\n".join(lines))
         self.assertFalse(report.valid)
 
     def test_wrong_row_width(self) -> None:
         lines = list(self.lines)
-        # The first data row follows the namespace, nfields, date list, header, longitude.
-        lines[5] = "10.00 0.0000"
+        # First data row follows namespace, nfields, header and longitude.
+        lines[4] = "10.00 0.0000"
         report = validate_text("\n".join(lines))
         self.assertFalse(report.valid)
 
     def test_non_numeric_value(self) -> None:
         lines = list(self.lines)
-        lines[5] = lines[5].replace("0.0000", "abc", 1)
+        lines[4] = lines[4].replace("0.0000", "abc", 1)
         report = validate_text("\n".join(lines))
         self.assertFalse(report.valid)
 
-    def test_missing_date_list_is_rejected(self) -> None:
+    def test_date_list_is_optional(self) -> None:
+        """Current files omit the legacy date list and remain valid."""
+        self.assertNotIn("cpt:T ", self.text)
+        report = validate_text(self.text)
+        self.assertTrue(report.valid, report.to_dict())
+
+    def test_legacy_date_list_matching_is_accepted(self) -> None:
         lines = list(self.lines)
-        del lines[2]
+        lines.insert(2, "cpt:T 2026-11 2026-12")
         report = validate_text("\n".join(lines))
-        self.assertFalse(report.valid)
-        self.assertIn("date-list", {issue.code for issue in report.issues})
+        self.assertTrue(report.valid, report.to_dict())
 
     def test_date_list_must_match_block_order(self) -> None:
         lines = list(self.lines)
-        lines[2] = "cpt:T 2026-11 2027-01"
+        lines.insert(2, "cpt:T 2026-11 2027-01")
         report = validate_text("\n".join(lines))
         self.assertFalse(report.valid)
         self.assertIn(
@@ -263,19 +284,26 @@ class ValidatorTests(unittest.TestCase):
 
     def test_date_list_count_must_match_blocks(self) -> None:
         lines = list(self.lines)
-        lines[2] = "cpt:T 2026-11"
+        lines.insert(2, "cpt:T 2026-11")
         report = validate_text("\n".join(lines))
         self.assertFalse(report.valid)
         self.assertIn("date-count", {issue.code for issue in report.issues})
 
     def test_invalid_date_in_date_list(self) -> None:
         lines = list(self.lines)
-        lines[2] = "cpt:T 2026-11 2026-13"
+        lines.insert(2, "cpt:T 2026-11 2026-13")
         report = validate_text("\n".join(lines))
         self.assertFalse(report.valid)
         self.assertIn(
             "date-list-period", {issue.code for issue in report.issues}
         )
+
+    def test_month_only_start_date_is_rejected(self) -> None:
+        """A cpt:S without a day crashes CPT+ season labeling."""
+        text = self.text.replace("cpt:S=2026-11-01T00:00", "cpt:S=2026-11", 1)
+        report = validate_text(text)
+        self.assertFalse(report.valid)
+        self.assertIn("start-date", {issue.code for issue in report.issues})
 
     def test_truncated_block(self) -> None:
         report = validate_text("\n".join(self.lines[:-1]))

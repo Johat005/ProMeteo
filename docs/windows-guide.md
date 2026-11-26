@@ -25,7 +25,7 @@ necesidad de Bash, WSL ni Git Bash.
 Recomendaciones:
 
 - Instale el proyecto en una ruta corta y local, por ejemplo
-  `C:\ProMeteo`.
+  `C:\ProMeteo\ProMeteo`.
 - Evite `OneDrive`, `Program Files` y carpetas sincronizadas para `.venv` y para
   la caché de datos: pueden causar bloqueos, permisos y lentitud.
 - Si tiene varias versiones de Python, use `py -0p` para listarlas.
@@ -38,7 +38,7 @@ Recomendaciones:
 2. Entre al directorio del proyecto:
 
 ```powershell
-cd C:\ProMeteo
+cd C:\ProMeteo\ProMeteo
 ```
 
 Verifique el intérprete:
@@ -113,7 +113,7 @@ Desde la raíz del proyecto:
 
 ```powershell
 py prometeo list-models
-py prometeo describe-model ecmwf-seas5
+py prometeo describe-model ecmwf
 py prometeo download --dry-run
 ```
 
@@ -369,7 +369,7 @@ el directorio del archivo de configuración:
 
 ```yaml
 timezone: America/Bogota
-catalog_path: C:/ProMeteo/config/models.yaml
+catalog_path: C:/ProMeteo/ProMeteo/config/models.yaml
 cache_dir: C:/ProMeteo/cache
 output_dir: C:/ProMeteo/output
 log_level: INFO
@@ -400,7 +400,7 @@ Ejecute siempre desde la raíz del proyecto.
 ```powershell
 # Catálogo
 py prometeo list-models
-py prometeo describe-model ecmwf-seas5
+py prometeo describe-model ecmwf
 
 # Comprobar la petición sin red
 py prometeo download --dry-run
@@ -420,7 +420,7 @@ py prometeo convert --partition both --region colombia --variables t2m --leads 1
 ```
 
 Si omite `--dest`, los archivos se escriben en el directorio actual, dentro de
-`ecmwf-seas5\`. Use una ruta absoluta como `'C:\ProMeteo\cache'` para evitarlo.
+`ecmwf\`. Use una ruta absoluta como `'C:\ProMeteo\cache'` para evitarlo.
 `convert` escribe por defecto en el directorio actual; use `--output-dir` para
 cambiarlo.
 

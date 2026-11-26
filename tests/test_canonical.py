@@ -13,8 +13,10 @@ import xarray as xr
 from prometeo.canonical.build import (
     _convert_units,
     _normalize_longitudes,
+    average_by_target_period,
     build_canonical,
     combine_canonical,
+    pad_forecast_to_monthly,
     partition_canonical,
     select_partition,
     validate_canonical,
@@ -32,7 +34,7 @@ CATALOG = ROOT / "config" / "models.yaml"
 
 def _model():
     """Load the Sprint 1 model once per test."""
-    return CatalogRepository.from_path(CATALOG).get_model("ecmwf-seas5")
+    return CatalogRepository.from_path(CATALOG).get_model("ecmwf")
 
 
 def _simple_canonical(
@@ -420,6 +422,98 @@ class ValidationTests(unittest.TestCase):
         copied = original.copy()
         copied.data.attrs["extra"] = "x"
         self.assertNotIn("extra", original.data.attrs)
+
+
+class LaggedAverageTests(unittest.TestCase):
+    """Verify the target-month lagged average (all sources collapsed to one)."""
+    def test_averages_every_source_targeting_each_month(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "hindcast.nc"
+            inits = ("1982-01-01", "1982-02-01")
+            leads = (1, 2)
+            # Both members share the same value; only init/lead differ.
+            values = np.zeros((2, 2, 2, 1, 1), dtype="float32")
+            values[:, 0, 0] = 273.15  # Jan init, lead 1 -> 1982-01
+            values[:, 0, 1] = 275.15  # Jan init, lead 2 -> 1982-02
+            values[:, 1, 0] = 277.15  # Feb init, lead 1 -> 1982-02
+            values[:, 1, 1] = 279.15  # Feb init, lead 2 -> 1982-03
+            write_hindcast(
+                path,
+                inits=inits,
+                leads=leads,
+                members=(0, 1),
+                values=values,
+                latitudes=(1.0,),
+                longitude=(0.0,),
+            )
+            request = ReadRequest(files=(path,), variables=("t2m",), leads=leads)
+            raw = read_netcdf(request)
+            try:
+                stacked = build_canonical(
+                    raw,
+                    _model(),
+                    request,
+                    target="hindcast",
+                    hindcast_init_month="all",
+                )
+                result = average_by_target_period(stacked)
+                result.data.load()
+            finally:
+                raw.close()
+
+            self.assertEqual(
+                list(result.data["target_period"].values),
+                ["1982-01", "1982-02", "1982-03"],
+            )
+            np.testing.assert_allclose(
+                result.data["t2m"].values[:, 0, 0],
+                [273.15, (275.15 + 277.15) / 2, 279.15],
+            )
+            self.assertEqual(result.data.attrs["lagged_average"], "equal")
+            np.testing.assert_array_equal(
+                result.data["lead"].values, [1, 1, 1]
+            )
+            np.testing.assert_array_equal(
+                result.data["init_time"].values,
+                np.array(
+                    ["1982-01-01", "1982-02-01", "1982-03-01"],
+                    dtype="datetime64[ns]",
+                ),
+            )
+
+    def test_leading_partial_year_is_dropped(self) -> None:
+        """Start at the first January so CPT sees a complete first year."""
+        periods = tuple(
+            f"{year}-{month:02d}"
+            for year in (1982, 1983)
+            for month in range(1, 13)
+            if not (year == 1982 and month < 4)
+        )
+        canonical = _simple_canonical(periods=periods)
+        canonical.data["t2m"].attrs["units"] = "K"
+        result = average_by_target_period(canonical)
+        first = str(result.data["target_period"].values[0])
+        self.assertEqual(first, "1983-01")
+
+    def test_forecast_is_padded_to_a_complete_first_year(self) -> None:
+        """A November forecast is padded back to January for CPT monthly mode."""
+        forecast = _simple_canonical(periods=("2026-11", "2026-12"))
+        forecast.data["t2m"].attrs["units"] = "K"
+        result = pad_forecast_to_monthly(forecast, YearMonth(2026, 11))
+
+        self.assertEqual(
+            list(result.data["target_period"].values),
+            [f"2026-{month:02d}" for month in range(1, 13)],
+        )
+        values = result.data["t2m"].values[:, 0, 0]
+        self.assertTrue(np.isnan(values[:10]).all())  # Jan..Oct padded
+        self.assertFalse(np.isnan(values[10:]).any())  # Nov..Dec real
+        # Padding starts at its own month, never after the target.
+        self.assertEqual(
+            str(result.data["init_time"].values[0])[:10], "2026-01-01"
+        )
+        np.testing.assert_array_equal(result.data["lead"].values[:10], 0)
+        self.assertEqual(result.data.attrs["monthly_padding"], "true")
 
 
 if __name__ == "__main__":

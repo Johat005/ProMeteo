@@ -18,6 +18,9 @@ from prometeo.shared.timeutils import parse_year_month
 NAMESPACE = "xmlns:cpt=http://iri.columbia.edu/CPT/v10/"
 TAG_PATTERN = re.compile(r"cpt:([A-Za-z0-9_]+)=([^,]+)")
 _PERIOD_PATTERN = re.compile(r"^\d{4}-\d{2}(/\d{4}-\d{2})?$")
+# CPT+ labels seasons from cpt:S, so it must be a complete date (optionally
+# with a time).  A month-only start date (YYYY-MM) crashes CPT+'s season code.
+_START_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$")
 _REQUIRED_TAGS = {"T", "nrow", "ncol", "units", "missing"}
 
 
@@ -193,61 +196,45 @@ def validate_text(text: str, *, source: str = "<string>") -> CPTValidationReport
                 action="Use cpt:nfields=1.",
             )
 
-    # Third line: cpt:T followed by every target period, in block order.
-    if len(lines) < 3:
-        _add_issue(
-            report.issues,
-            code="date-list",
-            line=3,
-            message="Falta la línea cpt:T con la lista de fechas.",
-            action="Agregue cpt:T <fecha1> <fecha2> ... después de cpt:nfields.",
-        )
-        return report
+    # Third line: optional legacy date list.  CPT 11+ ignores it and current
+    # writers (ProMeteo, NMME, PyCPT) omit it; when present it is validated.
+    index = 2
+    expected_periods: list[str] = []
+    if index < len(lines) and lines[index].strip().startswith("cpt:T "):
+        date_tokens = lines[index].strip().split()
 
-    date_tokens = lines[2].strip().split()
-    if not date_tokens or date_tokens[0] != "cpt:T":
-        _add_issue(
-            report.issues,
-            code="date-list",
-            line=3,
-            message="La tercera línea debe empezar por cpt:T.",
-            action="Agregue cpt:T <fecha1> <fecha2> ... después de cpt:nfields.",
-        )
-        return report
-
-    expected_periods = date_tokens[1:]
-    if not expected_periods:
-        _add_issue(
-            report.issues,
-            code="date-list",
-            line=3,
-            message="La línea cpt:T no contiene fechas.",
-            action="Incluya al menos una fecha en formato YYYY-MM.",
-        )
-        return report
-
-    for period in expected_periods:
-        if not _valid_period(period):
+        expected_periods = date_tokens[1:]
+        if not expected_periods:
             _add_issue(
                 report.issues,
-                code="date-list-period",
-                line=3,
-                message=f"Fecha inválida en cpt:T: {period!r}.",
-                action="Use YYYY-MM o YYYY-MM/YYYY-MM.",
+                code="date-list",
+                line=index + 1,
+                message="La línea cpt:T no contiene fechas.",
+                action="Incluya al menos una fecha en formato YYYY-MM.",
             )
 
-    if len(set(expected_periods)) != len(expected_periods):
-        _add_issue(
-            report.issues,
-            code="date-list-duplicate",
-            line=3,
-            message="La línea cpt:T contiene fechas duplicadas.",
-            action="Cada fecha debe aparecer una sola vez.",
-        )
+        for period in expected_periods:
+            if not _valid_period(period):
+                _add_issue(
+                    report.issues,
+                    code="date-list-period",
+                    line=index + 1,
+                    message=f"Fecha inválida en cpt:T: {period!r}.",
+                    action="Use YYYY-MM o YYYY-MM/YYYY-MM.",
+                )
+
+        if len(set(expected_periods)) != len(expected_periods):
+            _add_issue(
+                report.issues,
+                code="date-list-duplicate",
+                line=index + 1,
+                message="La línea cpt:T contiene fechas duplicadas.",
+                action="Cada fecha debe aparecer una sola vez.",
+            )
+        index += 1
 
     # Parse blocks.  Each block starts with a line containing cpt:T.
     seen_periods: set[str] = set()
-    index = 3
     while index < len(lines):
         header = lines[index].strip()
         if not header:
@@ -284,7 +271,7 @@ def validate_text(text: str, *, source: str = "<string>") -> CPTValidationReport
 
         period = tags["T"]
         block_index = report.blocks
-        if block_index < len(expected_periods):
+        if expected_periods and block_index < len(expected_periods):
             expected_period = expected_periods[block_index]
             if period != expected_period:
                 _add_issue(
@@ -324,6 +311,20 @@ def validate_text(text: str, *, source: str = "<string>") -> CPTValidationReport
                 line=index + 1,
                 message=f"cpt:missing debe ser -999, no {tags.get('missing')!r}.",
                 action="Use cpt:missing=-999.",
+            )
+        # cpt:S is where CPT+ gets the forecast start date; month-only values
+        # crash its season labeling, so require a complete date when present.
+        start = tags.get("S")
+        if start is not None and not _START_PATTERN.match(start):
+            _add_issue(
+                report.issues,
+                code="start-date",
+                line=index + 1,
+                message=(
+                    f"cpt:S={start!r} no es una fecha de inicio completa "
+                    "(se espera YYYY-MM-DD o YYYY-MM-DDT00:00)."
+                ),
+                action="Escriba cpt:S con día; CPT+ falla si solo tiene año-mes.",
             )
         if not tags.get("units"):
             _add_issue(
@@ -406,7 +407,7 @@ def validate_text(text: str, *, source: str = "<string>") -> CPTValidationReport
 
         report.blocks += 1
 
-    if report.blocks != len(expected_periods):
+    if expected_periods and report.blocks != len(expected_periods):
         _add_issue(
             report.issues,
             code="date-count",

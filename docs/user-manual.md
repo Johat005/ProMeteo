@@ -202,6 +202,7 @@ python3 prometeo download --dry-run
 | `inspect` | Muestra la estructura de un NetCDF | Disponible |
 | `validate` | Ejecuta los chequeos de calidad y estructura | Disponible |
 | `convert` | Genera archivos CPT+ v10+ | Disponible |
+| `ensemble` | Promedia varios archivos CPT (ensamble multi-modelo) | Disponible |
 
 ---
 
@@ -216,7 +217,9 @@ Uso típico:
 
 ```bash
 $ python3 prometeo list-models
-ecmwf-seas5: ecmwf/51 (seasonal-monthly-single-levels) — variables: msnsrf, t2m, tprate, u10, v10
+eccc: eccc/5 (seasonal-monthly-single-levels) — variables: msnsrf, t2m, tprate, u10, v10
+ecmwf: ecmwf/51 (seasonal-monthly-single-levels) — variables: msnsrf, t2m, tprate, u10, v10
+ukmo: ukmo/610 (seasonal-monthly-single-levels) — variables: msnsrf, t2m, tprate, u10, v10
 ```
 
 ---
@@ -224,8 +227,8 @@ ecmwf-seas5: ecmwf/51 (seasonal-monthly-single-levels) — variables: msnsrf, t2
 ## 6. `describe-model`
 
 ```bash
-python3 prometeo describe-model ecmwf-seas5
-python3 prometeo describe-model ecmwf-seas5 --json
+python3 prometeo describe-model ecmwf
+python3 prometeo describe-model ecmwf --json
 ```
 
 Muestra:
@@ -250,6 +253,11 @@ Muestra:
 | Hindcast | 1981–2016 | todos | `monthly_mean` (25 miembros) | 1–6 |
 | Forecast | año actual | mes actual | `ensemble_mean` | 1–6 |
 
+La tabla muestra `ecmwf` (el modelo por defecto). Cada modelo define sus
+propios años y miembros: `ukmo` cubre 1993–2016 con 28 miembros
+(inicializaciones de abril a diciembre); `eccc` cubre 1993–2023 con 20
+miembros. Use `describe-model` para consultarlos.
+
 Por defecto descarga las cinco variables del catálogo:
 `t2m`, `tprate`, `u10`, `v10` y `msnsrf`.
 
@@ -258,7 +266,7 @@ Por defecto descarga las cinco variables del catálogo:
 Por defecto, los archivos se escriben en el **directorio actual**:
 
 ```text
-<directorio-actual>/ecmwf-seas5/...
+<directorio-actual>/ecmwf/...
 ```
 
 Para elegir otro destino:
@@ -322,7 +330,7 @@ python3 prometeo download --dest /var/lib/prometeo/cache
 
 | Opción | Descripción |
 | :-- | :-- |
-| `--model ID` | Modelo del catálogo; por defecto `ecmwf-seas5` |
+| `--model ID` | Modelo del catálogo; por defecto `ecmwf` |
 | `--dest DIR` | Directorio de destino; por defecto el directorio actual |
 | `--region AREA` | `global` (por defecto), `colombia` o `N,W,S,E` |
 | `--leads LISTA` | `1-6` por defecto; también `1,3,5` |
@@ -352,7 +360,7 @@ python3 prometeo download --force
 Ejemplo de archivos:
 
 ```text
-<destino>/ecmwf-seas5/
+<destino>/ecmwf/
   hindcast_monthly_mean_1981-2016_allmonths_leads1-6_global_msnsrf-t2m-tprate-u10-v10.nc
   hindcast_....nc.json
   forecast_ensemble_mean_2026-11_month11_leads1-6_global_msnsrf-t2m-tprate-u10-v10.nc
@@ -430,7 +438,7 @@ Ejemplo con selección:
 
 ```bash
 python3 prometeo validate archivo.nc \
-  --model ecmwf-seas5 \
+  --model ecmwf \
   --variables t2m \
   --leads 1-6 \
   --region 10,-75,0,-70 \
@@ -484,24 +492,29 @@ archivos CPT. Por defecto **auto-descarga** lo que falte.
 ### 9b.1 Uso básico
 
 ```bash
-# Descarga (si falta), diagnostica y escribe X y Z por variable
-python3 prometeo convert --variables t2m
+# Descarga (si falta), diagnostica y escribe X y Z por variable.
+# --model y --variables son obligatorios.
+python3 prometeo convert --model ecmwf --variables t2m
 ```
 
-> ⚠️ Sin archivos locales, este comando descarga el hindcast global completo
-> (todos los meses, 1981–2016, 25 miembros, plazos 1–6). Es una descarga muy
-> grande. Para una primera prueba use `--region`, `--leads` o archivos locales
-> con `--hindcast-file`/`--forecast-file`.
+Por defecto:
 
-Salida por defecto: **dos archivos CPT por variable**, en el directorio actual:
+- layout `leads`: X con un campo por lead 1–6, todos apuntando al mes actual; Z de un solo campo;
+- `--partition both`, `--leads 1-6`, `--region global`;
+- salida en `output/ecmwf/` (la carpeta se crea automáticamente).
+
+Salida por defecto: **dos archivos CPT por variable**:
 
 ```text
-ecmwf-seas5_t2m_x_1981-2016_leads1-6_<área>_<rejilla>.cpt
-ecmwf-seas5_t2m_z_2026-11_leads1-6_<área>_<rejilla>.cpt
+output/ecmwf/ecmwf_t2m_x_<años>_m11_leads1-6_global_<rejilla>.cpt
+output/ecmwf/ecmwf_t2m_z_2026-11_m11_single_global_<rejilla>.cpt
 ```
 
-- `_x` = hindcast (X);
-- `_z` = forecast (Z).
+- `_x` = hindcast (X), con 6 campos (lead 1–6);
+- `_z` = forecast (Z), un único campo para el mes actual.
+
+Para la serie mensual anterior use `--layout monthly` (y `--lagged` si desea el
+promedio retrasado).
 
 ### 9b.2 Usar archivos locales
 
@@ -545,6 +558,25 @@ python3 prometeo convert --hindcast-init-month all      # todos los meses
 
 `current` evita periodos objetivo duplicados y alinea X con el forecast
 operativo. `all` puede producir duplicados y fallar la validación canónica.
+
+### 9b.5.1 Promedio retrasado del hindcast (`--lagged`)
+
+```bash
+python3 prometeo convert --lagged --region colombia --variables t2m --partition x
+```
+
+Con `--lagged`, el X deja de ser un único mes de inicialización y pasa a ser una
+**serie mensual**: para cada año y cada mes (enero…diciembre) se promedian todos
+los leads e inicializaciones del hindcast que alcanzan ese mes (hasta 6 fuentes).
+El archivo resultante tiene 12 bloques por año y se llama
+`<modelo>_<variable>_x_<años>_monthly_<área>_<rejilla>.cpt`.
+
+El Z también se escribe como serie mensual, desde enero del año de referencia
+hasta el último plazo: los meses reales llevan el pronóstico y los anteriores
+llevan `-999` para completar el primer año. En CPT+ active **Permit Monthly
+Analyses** (opción `548`), use **Data Limits** para el dominio, fije el inicio
+del Z en el mes de referencia y el número de pronósticos igual al número de
+plazos.
 
 ### 9b.6 Destino de salida
 
@@ -596,6 +628,17 @@ En CPT+:
 4. Si CPT+ requiere un único archivo, use `--partition single`: contiene
    216 + 6 = **222 fechas**.
 
+Con `--lagged` (series mensuales), los conteos cambian:
+
+- `_x.cpt`: **12 bloques por año** (serie mensual regular).
+- `_z.cpt`: desde enero del año de referencia hasta el último plazo; con una
+  inicialización de noviembre son **16 bloques** (6 con pronóstico y 10 con
+  `-999`).
+
+En CPT+ active **Permit Monthly Analyses** (opción `548`), use **Data Limits**
+para el dominio, fije el inicio del Z en el mes de referencia y el número de
+pronósticos igual al número de plazos.
+
 ```bash
 # Dos archivos: X para entrenamiento y Z para pronóstico
 python3 prometeo convert \
@@ -611,6 +654,45 @@ python3 prometeo convert \
   --variables t2m \
   --leads 1-6
 ```
+
+---
+
+## 9c. `ensemble`
+
+Promedia dos o más archivos CPT ya generados. No descarga datos ni lee NetCDF.
+Detecta automáticamente si los archivos son de un campo (Z) o de varios campos
+(X con leads 1–6).
+
+```bash
+python3 prometeo ensemble \
+  --inputs ecmwf_t2m_x.cpt,ukmo_t2m_x.cpt,eccc_t2m_x.cpt
+```
+
+Sin `--output`, el resultado se escribe en `output/ensemble/` con un nombre
+automático. Use `--output` para elegir otro archivo.
+
+Reglas:
+
+- Los archivos deben tener el mismo campo, unidades, centinela (`-999`),
+  `nrow`/`ncol` y coordenadas de latitud/longitud idénticas.
+- Se conserva la **intersección** de periodos objetivo (`cpt:T`).
+- Promedio con pesos iguales; `-999` se omite por celda; si falta en todos,
+  queda `-999`.
+- Sirve cualquier CPT v10+ de rejilla compatible, no sólo los generados por
+  ProMeteo. Los archivos con la línea antigua `cpt:T <fechas>` se aceptan, pero
+  la salida no la incluye.
+- Para el pronóstico, repita el comando con los archivos `_z.cpt`.
+
+Ejemplo con los tres modelos (Colombia, t2m):
+
+```bash
+python3 prometeo ensemble \
+  --inputs output/lagged/ecmwf/ecmwf_t2m_x_1981-2016_monthly_colombia_18x13.cpt,output/lagged/ukmo/ukmo_t2m_x_1993-2016_monthly_colombia_18x13.cpt,output/lagged/eccc/eccc_t2m_x_1993-2023_monthly_colombia_18x13.cpt \
+  --output output/ensemble/ensemble_ecmwf+ukmo+eccc_t2m_x_1994-2017_monthly_colombia_18x13.cpt
+```
+
+La salida usa el mismo formato mensual que los archivos individuales (sin
+línea `cpt:T`, con `cpt:S` completo) y se valida antes de publicarse.
 
 ---
 
@@ -761,10 +843,22 @@ python3 prometeo download --only forecast --variables t2m --leads 1 --region 10,
 
 ### CPT+ dice “insufficient number of dates”
 
-Está cargando el archivo `_z.cpt` (forecast) como entrenamiento. Ese archivo solo
-tiene las 6 fechas de los plazos. Cargue `_x.cpt` en el campo de
-hindcast/entrenamiento y `_z.cpt` en el campo de pronóstico, o genere un archivo
-combinado con `--partition single`. Ver la sección 9b.9.
+Está cargando el archivo `_z.cpt` (forecast) como entrenamiento, o un archivo de
+prueba con menos años que el mínimo de CPT+ (4 años). Cargue `_x.cpt` en el
+campo de hindcast/entrenamiento y `_z.cpt` en el campo de pronóstico. Ver la
+sección 9b.9.
+
+### CPT+ se cierra con “Access violation” al abrir el archivo
+
+El defecto está en el archivo generado, no en CPT+. ProMeteo escribía
+`cpt:S=1981-11` (año-mes) y, además, la línea `cpt:T <fechas>` del formato v10.
+Con plazos 1-6 desde noviembre esa lista mezcla 2, 4 y 6 fechas por año y hace
+fallar a CPT+ en `TIME!SSN2CHAR` / `SEASON!LABELSEASONS`.
+
+Las versiones actuales escriben `cpt:S=1981-11-01T00:00` y no incluyen la lista
+`cpt:T`; el lector de CPT deduce años y rezagos de las cabeceras de bloque.
+Regenere el archivo con la versión actual. `validate` informa `start-date` si
+detecta un `cpt:S` incompleto.
 
 ### `convert` no escribe archivos
 
@@ -839,7 +933,7 @@ bash setup.sh --configure
 
 # Catálogo
 python3 prometeo list-models
-python3 prometeo describe-model ecmwf-seas5
+python3 prometeo describe-model ecmwf
 
 # Descarga
 python3 prometeo download --dry-run

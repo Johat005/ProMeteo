@@ -32,7 +32,9 @@ logs/
 *.nc.json
 *.nc.part
 *.cpt
-ecmwf-seas5/
+ecmwf/
+ukmo/
+eccc/
 
 # OS
 .DS_Store

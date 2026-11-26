@@ -26,7 +26,8 @@ from prometeo.shared.timeutils import YearMonth, add_months, parse_year_month
 # Tolerant aliases for the names used by different C3S products.
 LATITUDE_NAMES = ("latitude", "lat", "nav_lat")
 LONGITUDE_NAMES = ("longitude", "lon", "nav_lon")
-INIT_NAMES = ("forecast_reference_time", "init_time")
+# UKMO GloSea6 hindcasts name the initialization axis "indexing_time".
+INIT_NAMES = ("forecast_reference_time", "init_time", "indexing_time")
 LEAD_NAMES = ("forecastMonth", "forecast_month", "leadtime_month", "lead")
 MEMBER_NAMES = ("number", "member", "members")
 VALID_TIME_NAMES = ("valid_time",)

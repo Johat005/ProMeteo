@@ -60,6 +60,10 @@ class ModelSpec:
     release_day: int
     release_time: str
     time_convention: str
+    # Which initialization months the hindcast request downloads:
+    # "all" (the fixed reforecast archive) or "current" (on-demand hindcasts
+    # that only exist for the requested reference month, e.g. UKMO GloSea6).
+    hindcast_months: str = "all"
     source: str = ""
 
     def variable(self, name: str) -> VariableSpec:
