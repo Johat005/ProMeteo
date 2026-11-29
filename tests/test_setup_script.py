@@ -1,7 +1,9 @@
 """Tests for the one-time Linux/macOS setup script.
 
-The whole module is skipped on Windows when ``bash`` is not available; the
-native Windows setup is documented in ``docs/windows-guide.md``.
+The whole module is skipped when ``bash`` is not installed or cannot run; on
+Windows ``bash`` often resolves to the WSL launcher even without an installed
+distribution. The native Windows setup is documented in
+``docs/windows-guide.md``.
 """
 
 from __future__ import annotations
@@ -14,7 +16,30 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = ROOT / "setup.sh"
-BASH = shutil.which("bash")
+
+
+def _usable_bash() -> str | None:
+    """Return the bash executable only when it actually runs here.
+
+    On Windows ``bash`` is usually the WSL launcher, which exists even when no
+    distribution is installed; invoking it then fails with a relay error.
+    """
+    candidate = shutil.which("bash")
+    if candidate is None:
+        return None
+    try:
+        result = subprocess.run(
+            [candidate, "-c", "exit 0"],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return candidate if result.returncode == 0 else None
+
+
+BASH = _usable_bash()
 
 
 @unittest.skipUnless(BASH, "bash is required to test setup.sh")
