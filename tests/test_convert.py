@@ -151,6 +151,8 @@ class ConvertCommandTests(unittest.TestCase):
                     "1",
                     "--forecast-leads",
                     "1",
+                    "--reference-month",
+                    "2026-11",
                     "--output-dir",
                     str(out),
                 ]
@@ -192,6 +194,8 @@ class ConvertCommandTests(unittest.TestCase):
                     "t2m",
                     "--leads",
                     "1",
+                    "--reference-month",
+                    "2026-11",
                     "--output-dir",
                     str(out),
                     "--json",
@@ -201,6 +205,39 @@ class ConvertCommandTests(unittest.TestCase):
             payload = json.loads(stdout)
             checks = [f["check_id"] for f in payload["findings"]]
             self.assertIn("GRID-XZ-MISMATCH", checks)
+
+    def test_reference_month_override(self) -> None:
+        """--reference-month pins the issue month instead of the clock."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hindcast, forecast = _write_pair(root)
+            out = root / "out"
+            code, stdout, stderr = run_cli(
+                [
+                    "convert",
+                    "--model",
+                    "ecmwf",
+                    "--layout",
+                    "monthly",
+                    "--hindcast-file",
+                    str(hindcast),
+                    "--forecast-file",
+                    str(forecast),
+                    "--variables",
+                    "t2m",
+                    "--leads",
+                    "1-2",
+                    "--reference-month",
+                    "2026-11",
+                    "--output-dir",
+                    str(out),
+                    "--json",
+                ]
+            )
+            self.assertEqual(code, 0, stderr)
+            payload = json.loads(stdout)
+            self.assertEqual(payload["reference_month"], "2026-11")
+            self.assertEqual(payload["target_month"], 11)
 
     def test_convert_x_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -154,6 +154,28 @@ class DownloadCommandTests(unittest.TestCase):
             self.assertEqual(forecast["payload"]["product_type"], ["ensemble_mean"])
             self.assertEqual(len(forecast["payload"]["year"]), 1)
 
+    def test_download_reference_month_override(self) -> None:
+        """--reference-month pins the forecast month instead of the clock."""
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run_cli(
+                [
+                    "download",
+                    "--dry-run",
+                    "--json",
+                    "--reference-month",
+                    "2026-11",
+                    "--cache-dir",
+                    tmp,
+                ]
+            )
+            self.assertEqual(code, 0, err)
+
+            payload = json.loads(out)
+            self.assertEqual(payload["reference_month"], "2026-11")
+            forecast = payload["results"][1]
+            self.assertEqual(forecast["payload"]["year"], ["2026"])
+            self.assertEqual(forecast["payload"]["month"], ["11"])
+
     def test_download_dry_run_separate(self) -> None:
         """--separate must produce one request per variable and product."""
         with tempfile.TemporaryDirectory() as tmp:

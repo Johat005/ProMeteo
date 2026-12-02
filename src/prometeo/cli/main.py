@@ -143,6 +143,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Área: 'global' (por defecto), 'colombia' o N,W,S,E.",
     )
     download.add_argument(
+        "--reference-month",
+        default=None,
+        help=(
+            "Mes de referencia YYYY-MM (por defecto, el mes actual). "
+            "Use el último mes publicado si CDS aún no tiene el actual."
+        ),
+    )
+    download.add_argument(
         "--dest",
         "--destination",
         "--cache-dir",
@@ -344,6 +352,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--variables",
         required=True,
         help="Variables separadas por coma (obligatorio).",
+    )
+    convert.add_argument(
+        "--reference-month",
+        default=None,
+        help=(
+            "Mes de referencia YYYY-MM (por defecto, el mes actual). "
+            "Debe coincidir con el mes de los NetCDF de pronóstico."
+        ),
     )
     convert.add_argument(
         "--hindcast-file",
@@ -761,8 +777,10 @@ def cmd_download(args: argparse.Namespace) -> int:
     """Implement the ``download`` command."""
     config, repository = _load_context(args)
 
-    # Reference month is always the current month in the configured timezone.
-    reference_month = current_reference_month(config.timezone)
+    # Reference month defaults to the current one; --reference-month pins it.
+    reference_month = current_reference_month(
+        config.timezone, override=args.reference_month
+    )
 
     # Global area is the default; --region may select a preset or custom bounds.
     area = parse_area(args.region) if args.region else GLOBAL_AREA
@@ -1080,7 +1098,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
     """Implement the ``convert`` command."""
     config, repository = _load_context(args)
     model = resolve_model(repository, args.model)
-    reference_month = current_reference_month(config.timezone)
+    reference_month = current_reference_month(
+        config.timezone, override=args.reference_month
+    )
     area = parse_area(args.region) if args.region else GLOBAL_AREA
 
     shared_leads = parse_leads(args.leads)
