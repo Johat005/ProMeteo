@@ -255,6 +255,40 @@ def _drop_extra_coordinates(dataset: xr.Dataset) -> xr.Dataset:
     return dataset
 
 
+def _chunked_member_mean(data: xr.Dataset, member: str) -> xr.Dataset:
+    """Average the member dimension in bounded chunks.
+
+    A global hindcast cube (members x inits x leads x lat x lon) does not fit in
+    memory as float64.  Reduce one chunk of the largest remaining dimension at
+    a time, still accumulating in float64 so the mean keeps NFR-07 precision.
+    """
+    other_dims = [name for name in data.dims if name != member]
+    if not other_dims:
+        return data.mean(dim=member, skipna=True, dtype="float64")
+
+    # Chunk along the largest dimension (normally init_time).
+    chunk_dim = max(other_dims, key=lambda name: int(data.sizes[name]))
+    member_size = int(data.sizes[member])
+    variables = max(1, len(data.data_vars))
+    per_item_bytes = member_size * variables * 4
+    for name in other_dims:
+        if name != chunk_dim:
+            per_item_bytes *= int(data.sizes[name])
+
+    target_bytes = 256 * 1024**2
+    chunk_size = max(
+        1, min(int(data.sizes[chunk_dim]), target_bytes // max(per_item_bytes, 1))
+    )
+    total = int(data.sizes[chunk_dim])
+    parts = [
+        data.isel({chunk_dim: slice(start, start + chunk_size)}).mean(
+            dim=member, skipna=True, dtype="float64"
+        )
+        for start in range(0, total, chunk_size)
+    ]
+    return xr.concat(parts, dim=chunk_dim)
+
+
 def build_canonical(
     raw: RawDataset,
     model: ModelSpec,
@@ -314,17 +348,20 @@ def build_canonical(
         data = _filter_init_month(data, init_month)
 
     # 6. Ensemble handling: average a member dimension, drop a scalar member.
-    #    Cast first so the average is accumulated in float64 (NFR-07).
-    data = data.astype("float64")
+    #    Accumulate in float64 (NFR-07) but reduce in bounded chunks so a
+    #    global hindcast does not need a full float64 cube in memory.
     member_count = 1
-    if layout.member:
-        if layout.member in data.dims:
-            member_count = int(data.sizes[layout.member])
-            data = data.mean(dim=layout.member, skipna=True)
-        elif layout.member in data.variables:
+    if layout.member and layout.member in data.dims:
+        member_count = int(data.sizes[layout.member])
+        data = _chunked_member_mean(data, layout.member)
+    elif layout.member:
+        if layout.member in data.variables:
             # ensemble_mean: scalar 'number' coordinate, no averaging needed.
             member_count = 1
             data = data.drop_vars(layout.member)
+        data = data.astype("float64")
+    else:
+        data = data.astype("float64")
 
     # 7. Convert every variable to its canonical physical units.
     for name, spec in zip(names, specs):
