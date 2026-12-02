@@ -5,7 +5,7 @@ CPT+ v10+ gridded ASCII.
 
 > **Estado actual:** todos los módulos del Sprint 1 están implementados y
 > cubiertos por pruebas offline. La CLI permite `configure`, `download`,
-> `list-models`, `describe-model`, `inspect`, `validate` y `convert`.
+> `list-models`, `describe-model`, `inspect`, `validate`, `convert` y `ensemble`.
 
 ## Objetivo
 
@@ -17,7 +17,7 @@ NetCDF C3S (ECMWF SEAS5, UKMO GloSea6, ECCC GEM5.2-NEMO)
   → descarga / lectura
   → diagnóstico
   → objeto canónico
-  → un archivo CPT+ v10 por variable y modelo
+  → archivos CPT+ v10 X y Z por variable y modelo
 ```
 
 La descarga, el catálogo, las utilidades transversales, la lectura de NetCDF, el
@@ -183,12 +183,13 @@ contiene lógica científica ni de formato.
 - [x] `canonical/`: promedio del ensamble, longitud, periodos objetivo, unidades y partición X/Z.
 - [x] `cpt/`: mapeo de unidades, `-999`, bloques, escritura atómica y validación estructural.
 - [x] `diagnostics/`: hallazgos, chequeos de archivo/canónico, muestreo de calidad y compuerta.
-- [x] CLI: `configure`, `download`, `list-models`, `describe-model`, `inspect`, `validate` y `convert`.
+- [x] CLI: `configure`, `download`, `list-models`, `describe-model`, `inspect`, `validate`, `convert` y `ensemble`.
 - [x] Lanzador `python3 prometeo ...` sin `PYTHONPATH` ni instalación.
 - [x] `setup.sh`: entorno virtual, dependencias y verificación en un solo paso.
 - [x] `PROMETEO_AI_GUIDE.md`: guía autocontenida para asistentes de IA.
 - [x] Pruebas offline de `shared/`, `catalog/`, `download/`, `reader/`, `canonical/`, `cpt/`, `diagnostics/` y CLI.
 - [x] `convert`: auto-descarga, X/Z, `--partition`, `--hindcast-init-month`, compuerta y `--force`.
+- [x] `--layout leads`: X multi-campo (`cpt:nfields=6`) y Z de un campo; `--lagged` para la serie mensual.
 - [x] `ensemble`: promedio de archivos CPT compatibles con intersección de periodos y omisión de `-999`.
 
 ## Revisión rápida
@@ -215,13 +216,13 @@ En Windows use el intérprete del entorno virtual:
    `msnsrf`).
 3. Implementar descargas por bloques y soporte para ZIP con varios NetCDF.
 4. Añadir una prueba de integración real opt-in (región pequeña, una variable).
-5. Añadir `--reference-month` y reutilización explícita de subconjuntos.
+5. Reutilizar subconjuntos descargados (por ejemplo, archivos manuales) sin volver a descargar.
 6. Mantener actualizados el manual, la guía de IA y las notas de implementación.
 
 ## Fuera de alcance
 
-NMME, agregación estacional, CPT probabilístico, `catalog sync` y archivos
-multi-campo. El ensamble multi-modelo ya está implementado como un comando
+NMME, agregación estacional, CPT probabilístico, `catalog sync`.
+El ensamble multi-modelo ya está implementado como un comando
 separado que promedia archivos CPT (`prometeo ensemble`), no dentro del
 conversor. La estructura permite agregar lo demás sin reescribir el núcleo.
 

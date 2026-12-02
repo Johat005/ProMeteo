@@ -131,7 +131,7 @@ son de robustez y escala:
   descarga → conversión → validación.
 - Probar la conversión de las cinco variables a escala regional.
 - Añadir soporte para descargas por bloques y ZIP con varios NetCDF.
-- Añadir `--reference-month` para reproducir meses anteriores.
+- Validar la conversión global de las otras cuatro variables (t2m ya validado).
 - Validar en CPT+ los nombres CPT de viento/radiación (`u10`, `v10`, `msnsrf`).
 - Añadir `ruff` y `mypy` a la integración continua.
 - Añadir un bloqueo de caché para ejecuciones concurrentes.
@@ -145,7 +145,7 @@ No quedan `NotImplementedError` ni `TODO` pendientes en las capas del Sprint 1.
 2. **El diagnóstico es una compuerta:** un `ERROR` bloquea la conversión salvo `--force`.
 3. **Escritura atómica:** nunca dejar un `.cpt` parcial o corrupto.
 4. **Conversión sin red:** si el archivo ya está descargado, el flujo funciona offline.
-5. **Un campo por archivo CPT** (`nfields=1`).
+5. **El layout `leads` escribe X multi-campo (`cpt:nfields=N`); `monthly` y Z usan un campo.**
 6. **Mensajes al usuario en español; código e identificadores en inglés.**
 7. **Nada de secretos** en código, logs ni manifiestos.
 8. **Ante una ambigüedad, no inventes:** revisa la documentación del proyecto y la sección de decisiones abiertas.

@@ -374,7 +374,7 @@ python3 prometeo convert --help
 | `--force` | — | Ignora caché válida y errores de diagnóstico |
 
 Estos flags aplican a `download`, `list-models`, `describe-model`, `inspect`,
-`validate` y `convert`. `configure` solo acepta `--help`.
+`validate`, `convert` y `ensemble`. `configure` solo acepta `--help`.
 
 ### 8.2 `download`
 
@@ -382,6 +382,7 @@ Estos flags aplican a `download`, `list-models`, `describe-model`, `inspect`,
 | :-- | :-- | :-- |
 | `--model ID` | `ecmwf`, `ukmo`, `eccc` | Modelo del catálogo |
 | `--region AREA` | `global`, `colombia`, `N,W,S,E` | Región a descargar; por defecto `global` |
+| `--reference-month YYYY-MM` | `2026-11` | Mes de referencia; por defecto el mes actual |
 | `--dest DIR` | directorio | Carpeta de caché; por defecto el directorio actual (`--destination`, `--cache-dir` son alias) |
 | `--leads LISTA` | `1-6`, `1,3,5` | Plazos para ambos productos; por defecto `1-6` |
 | `--hindcast-leads LISTA` | igual | Plazos solo para hindcast |
@@ -394,7 +395,8 @@ Estos flags aplican a `download`, `list-models`, `describe-model`, `inspect`,
 | `--retries N` | entero | Reintentos |
 
 Si omite `--variables`, descarga las cinco variables. Si omite `--only`,
-descarga ambos productos. Si omite `--leads`, usa `1-6`.
+descarga ambos productos. Si omite `--leads`, usa `1-6`. Si omite
+`--reference-month`, usa el mes actual.
 
 ### 8.3 `convert`
 
@@ -405,6 +407,7 @@ descarga ambos productos. Si omite `--leads`, usa `1-6`.
 | `--forecast-file RUTA` | archivo `.nc` | Usa un forecast local (no descarga) |
 | `--dest DIR` | directorio | Carpeta de caché si auto-descarga; por defecto el directorio actual |
 | `--region AREA` | `global`, `colombia`, `N,W,S,E` | Región de conversión; por defecto `global` |
+| `--reference-month YYYY-MM` | `2026-11` | Mes de referencia; por defecto el mes actual |
 | `--variables LISTA` | lista | Variables a convertir (**obligatorio**) |
 | `--layout VALOR` | `leads`, `monthly` | `leads` (por defecto): X con un campo por lead 1–6 y Z de un solo campo; `monthly`: serie mensual X/Z |
 | `--leads LISTA` | `1-6`, `1,3,5` | Plazos compartidos; por defecto `1-6` |
@@ -420,8 +423,8 @@ descarga ambos productos. Si omite `--leads`, usa `1-6`.
 `--model` y `--variables` son obligatorios. Si omite `--partition`, usa
 `both`; si omite `--leads`, usa `1-6`; si omite `--region`, usa `global`.
 
-Con el layout `leads` (por defecto), el mes objetivo es **siempre el mes de
-referencia actual** y el X se escribe con **6 campos**, uno por lead 1–6, todos
+Con el layout `leads` (por defecto), el mes objetivo es **el mes de
+referencia** (`--reference-month` o el actual) y el X se escribe con **6 campos**, uno por lead 1–6, todos
 con el mismo `cpt:T` y distinto `cpt:S`/`cpt:L`. El Z es un **único campo** para
 ese mes. Ejemplo:
 
@@ -515,7 +518,6 @@ el archivo packed, pase `--hindcast-file` y `--forecast-file`.
 La IA no debe inventar estos flags:
 
 ```text
---reference-month     No existe. Sin archivos locales, el forecast usa el mes actual.
 --month               No existe como selector de mes de referencia.
 --year                No existe como selector de año.
 --hindcast-months     No existe.
@@ -774,7 +776,8 @@ Revise el orden `N,W,S,E` y que la región intersecte la rejilla.
 
 ### El comando usa el mes actual y no el que quiero
 
-No existe `--reference-month`. `download` y `convert` sin archivos locales usan
+Use `--reference-month YYYY-MM` para fijar el mes. Sin ese flag, `download` y
+`convert` sin archivos locales usan
 el mes actual para el forecast. Para el hindcast, `--hindcast-init-month` permite
 elegir el mes de inicialización. Para un forecast de otro mes, use archivos
 locales.
@@ -783,8 +786,8 @@ locales.
 
 ## 14. Limitaciones actuales
 
-- No existe `--reference-month`; sin archivos locales, el forecast usa el mes
-  actual. El hindcast permite `--hindcast-init-month`.
+- CDS publica el mes con retraso; use `--reference-month YYYY-MM` para fijar el
+  último mes disponible. El hindcast permite `--hindcast-init-month`.
 - El hindcast se descarga con todos los meses disponibles de cada modelo
   (ECMWF 1981–2016, UKMO 1993–2016 con inicializaciones de abril a diciembre,
   ECCC 1993–2023).
@@ -803,7 +806,7 @@ locales.
 - CPT+ GUI tiene límites prácticos de memoria y tamaño de archivo.
 - La aceptación formal de los nombres CPT de viento/radiación (`u10`, `v10`,
   `msnsrf`) está pendiente de validación en CPT+.
-- El promedio global del ensamble sin dask requiere bastante memoria.
+- El promedio de miembros usa reducción por bloques (sin dask); el hindcast global de `t2m` se convirtió con ~1.3 GB de memoria pico.
 
 ---
 

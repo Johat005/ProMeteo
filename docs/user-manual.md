@@ -2,8 +2,8 @@
 
 **ProMeteo** descarga pronósticos estacionales de Copernicus C3S (NetCDF) y los
 prepara para el flujo CPT+ v10+. Esta guía cubre los comandos disponibles:
-`configure`, `list-models`, `describe-model`, `download`, `inspect`, `validate`
-y `convert`.
+`configure`, `list-models`, `describe-model`, `download`, `inspect`, `validate`,
+`convert` y `ensemble`.
 
 > **Estado actual:** el flujo completo está disponible: descarga, inspección,
 > validación y conversión a CPT, incluyendo auto-descarga en `convert`. Se validó
@@ -333,6 +333,7 @@ python3 prometeo download --dest /var/lib/prometeo/cache
 | `--model ID` | Modelo del catálogo; por defecto `ecmwf` |
 | `--dest DIR` | Directorio de destino; por defecto el directorio actual |
 | `--region AREA` | `global` (por defecto), `colombia` o `N,W,S,E` |
+| `--reference-month YYYY-MM` | Mes de referencia; por defecto el mes actual |
 | `--leads LISTA` | `1-6` por defecto; también `1,3,5` |
 | `--hindcast-leads LISTA` | Plazos solo para el hindcast; por defecto usa `--leads` |
 | `--forecast-leads LISTA` | Plazos solo para el forecast; por defecto usa `--leads` |
@@ -499,7 +500,7 @@ python3 prometeo convert --model ecmwf --variables t2m
 
 Por defecto:
 
-- layout `leads`: X con un campo por lead 1–6, todos apuntando al mes actual; Z de un solo campo;
+- layout `leads`: X con un campo por lead 1–6, todos apuntando al mes de referencia; Z de un solo campo;
 - `--partition both`, `--leads 1-6`, `--region global`;
 - salida en `output/ecmwf/` (la carpeta se crea automáticamente).
 
@@ -511,10 +512,19 @@ output/ecmwf/ecmwf_t2m_z_2026-11_m11_single_global_<rejilla>.cpt
 ```
 
 - `_x` = hindcast (X), con 6 campos (lead 1–6);
-- `_z` = forecast (Z), un único campo para el mes actual.
+- `_z` = forecast (Z), un único campo para el mes de referencia.
 
 Para la serie mensual anterior use `--layout monthly` (y `--lagged` si desea el
 promedio retrasado).
+
+### 9b.1.1 Mes de referencia
+
+```bash
+python3 prometeo convert --model ecmwf --variables t2m --reference-month 2026-11
+```
+
+Sin `--reference-month`, se usa el mes actual. Úselo para reproducir un mes
+anterior o cuando CDS todavía no publica el mes en curso.
 
 ### 9b.2 Usar archivos locales
 
@@ -688,7 +698,7 @@ Ejemplo con los tres modelos (Colombia, t2m):
 ```bash
 python3 prometeo ensemble \
   --inputs output/lagged/ecmwf/ecmwf_t2m_x_1981-2016_monthly_colombia_18x13.cpt,output/lagged/ukmo/ukmo_t2m_x_1993-2016_monthly_colombia_18x13.cpt,output/lagged/eccc/eccc_t2m_x_1993-2023_monthly_colombia_18x13.cpt \
-  --output output/ensemble/ensemble_ecmwf+ukmo+eccc_t2m_x_1994-2017_monthly_colombia_18x13.cpt
+  --output output/ensemble/ensemble_ecmwf+ukmo+eccc_t2m_x_1993-2016_monthly_colombia_18x13.cpt
 ```
 
 La salida usa el mismo formato mensual que los archivos individuales (sin
@@ -904,9 +914,10 @@ local como `C:\ProMeteo` y revise la exclusión de antivirus para la caché.
 
 ## 13. Limitaciones actuales
 
-- No existe `--reference-month`; sin archivos locales, el forecast usa el mes
-  actual. El hindcast permite elegir el mes con `--hindcast-init-month`.
-- El hindcast se descarga con todos los meses de 1981–2016, aunque `convert`
+- CDS publica el mes con retraso; use `--reference-month YYYY-MM` para fijar el
+  último mes disponible. El hindcast permite elegir el mes con `--hindcast-init-month`.
+- El hindcast se descarga con todos los meses disponibles de cada modelo (ECMWF
+  1981–2016; UKMO 1993–2016, abril–diciembre; ECCC 1993–2023), aunque `convert`
   luego conserve solo el mes de referencia.
 - El hindcast global es muy grande: `t2m` pesa ~6.8 GB comprimido y las cinco
   variables juntas son varias veces mayores.
@@ -917,9 +928,9 @@ local como `C:\ProMeteo` y revise la exclusión de antivirus para la caché.
 - La aceptación formal de los nombres CPT de viento/radiación (`u10`, `v10`,
   `msnsrf`) queda para la validación en CPT+.
 - CPT+ GUI puede cerrarse con archivos CPT globales grandes; use una región.
-- El promedio del ensamble canónico no usa dask. El hindcast global de `t2m`
-  completó con ~3.9 GiB de memoria máxima; las cinco variables globales pueden
-  requerir procesamiento por bloques.
+- El promedio de miembros usa reducción por bloques (sin dask); el hindcast
+  global de `t2m` se convirtió con ~1.3 GB de memoria pico. Las cinco variables
+  globales aún no se han convertido juntas.
 - La calidad de datos en archivos grandes se evalúa por muestreo.
 - No hay bloqueo entre procesos para una caché compartida.
 

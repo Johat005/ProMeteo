@@ -2,7 +2,7 @@
 
 **Proyecto:** ProMeteo
 **Documento base:** `Docs/Sprint1_Requisitos_y_Modelos.md`, sección 2
-**Estado:** todos los módulos del Sprint 1 implementados y extendidos a tres modelos C3S; la CLI expone `configure`, `download`, `list-models`, `describe-model`, `inspect`, `validate`, `convert` (con `--lagged`) y `ensemble`.
+**Estado:** todos los módulos del Sprint 1 implementados y extendidos a tres modelos C3S; la CLI expone `configure`, `download`, `list-models`, `describe-model`, `inspect`, `validate`, `convert` (con `--layout` y `--lagged`) y `ensemble`.
 
 ---
 
@@ -28,12 +28,12 @@ NetCDF C3S (ECMWF SEAS5, UKMO GloSea6, ECCC GEM5.2-NEMO)
   → lectura perezosa con xarray
   → diagnóstico mínimo
   → objeto canónico (target_period, latitude, longitude)
-  → un campo CPT+ v10 por archivo (particiones X/Z)
+  → archivos CPT+ v10 X (multi-campo por lead) y Z (un campo)
 ```
 
 Todos los módulos del Sprint 1 implementan sus contratos y están cubiertos por
 pruebas offline. La CLI expone `configure`, `download`, `list-models`,
-`describe-model`, `inspect`, `validate` y `convert`; el flujo de conversión
+`describe-model`, `inspect`, `validate`, `convert` y `ensemble`; el flujo de conversión
 completo ya está conectado de extremo a extremo.
 
 ---
@@ -172,6 +172,7 @@ src/prometeo/
 │   ├── mapping.py         # tabla única canónico → CPT
 │   ├── writer.py          # renderizado y escritura atómica
 │   ├── validator.py       # validación estructural de la salida
+│   ├── leads.py           # CPT multi-campo (X por lead) y su ensamble
 │   └── ensemble.py        # promedio de archivos CPT compatibles
 └── cli/
     ├── common.py          # opciones y helpers compartidos
@@ -203,17 +204,18 @@ instala las dependencias en Linux/macOS. En Windows siga
 5. **Escritura atómica.** Nunca dejar un `.cpt` parcial o corrupto.
 6. **Sin red en conversión.** Una vez descargado el archivo, el flujo funcionará
    sin Internet.
-7. **Un campo por archivo CPT.** `cpt:nfields=1`; multi-campo queda para Sprint 3.
+7. **CPT X multi-campo por lead, CPT Z de un campo.** El layout `leads` (por defecto) escribe `cpt:nfields=N`; `monthly` y Z usan un solo campo.
 
 ---
 
 ## 7. Fuera del Sprint 1
 
 No se crean rutas de código para NMME, ensamble multi-modelo dentro del
-conversor, comparación entre modelos, CPT probabilístico (`cpt:ncats`), archivos
-multi-campo (`nfields > 1`), agregación estacional ni `catalog sync`.
+conversor, comparación entre modelos, CPT probabilístico (`cpt:ncats`),
+agregación estacional ni `catalog sync`.
 
-El conversor ya incluye los tres modelos C3S y `--lagged` (X mensual con
-promedio retrasado y Z mensual con relleno `-999`). El ensamble multi-modelo se
-implementa en `cpt/ensemble.py` y se expone con el comando `ensemble`, que
+El conversor ya incluye los tres modelos C3S, `--layout` (`leads` o `monthly`) y
+`--lagged` (X mensual con promedio retrasado y Z mensual con relleno `-999`). El
+ensamble multi-modelo se implementa en `cpt/ensemble.py` (un campo) y
+`cpt/leads.py` (X multi-campo), y se expone con el comando `ensemble`, que
 promedia archivos CPT compatibles sin pasar por el canónico.

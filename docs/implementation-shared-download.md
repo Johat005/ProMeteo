@@ -4,9 +4,9 @@
 `diagnostics/` and the CLI.
 **Status:** implemented and covered by offline tests. The live CDS path has been
 exercised with real ECMWF forecast/hindcast requests, including a 6.79 GB global
-`t2m` hindcast and its CPT conversion. Full five-variable global scale remains a
-known limitation.
-**Test command:** `python3 -m unittest discover -s tests -t . -v` → 187 tests passing.
+`t2m` hindcast and its CPT conversion. The five-variable global conversion
+remains unvalidated.
+**Test command:** `python3 -m unittest discover -s tests -t . -v` → 242 tests (4 skipped).
 On Windows use `.\.venv\Scripts\python.exe -m unittest discover -s tests -t . -v`
 (see `docs/windows-guide.md`).
 
@@ -41,7 +41,7 @@ The implementation follows the project rule that a layer only imports downward.
 | `setup.sh` | One-time Linux/macOS setup: create `.venv`, install dependencies, verify |
 | `docs/windows-guide.md` | Native Windows setup, credentials, paths and tests |
 | `PROMETEO_AI_GUIDE.md` | Self-contained command guide for AI assistants |
-| `config/models.yaml` | Real `ecmwf` catalog entry |
+| `config/models.yaml` | Real three-model C3S catalog (`ecmwf`, `ukmo`, `eccc`) |
 | `src/prometeo/shared/errors.py` | Exception hierarchy, exit codes, safe error formatting |
 | `src/prometeo/shared/config.py` | `AppConfig`, YAML config loading, CLI override merge, validation |
 | `src/prometeo/shared/io.py` | Atomic writes, SHA-256, directory creation, safe filenames |
@@ -55,6 +55,7 @@ The implementation follows the project rule that a layer only imports downward.
 | `src/prometeo/cpt/mapping.py` | Canonical-to-CPT field names, units and transformations |
 | `src/prometeo/cpt/writer.py` | Deterministic CPT rendering, streaming and atomic write |
 | `src/prometeo/cpt/validator.py` | Structural CPT+ v10 validation |
+| `src/prometeo/cpt/leads.py` | Multi-field X CPT writer/validator and lead-wise equal-weight ensemble (`--layout leads`) |
 | `src/prometeo/cpt/ensemble.py` | Equal-weight CPT-file averaging with automatic period intersection |
 | `src/prometeo/diagnostics/findings.py` | Severity, findings and diagnostic report |
 | `src/prometeo/diagnostics/checks.py` | File and canonical checks with sampled data quality |
@@ -76,6 +77,8 @@ The implementation follows the project rule that a layer only imports downward.
 | `tests/test_reader.py` | Tests for layout discovery, concatenation, selection and inspection |
 | `tests/test_canonical.py` | Tests for ensemble mean, units, target periods, validation and partitions |
 | `tests/test_cpt.py` | Tests for CPT mappings, rendering and structural validation |
+| `tests/test_cpt_leads.py` | Multi-field X rendering, validation and lead-wise ensemble |
+| `tests/test_cpt_ensemble.py` | One-field CPT averaging and the `ensemble` command |
 | `tests/test_diagnostics.py` | Tests for findings, checks, engine and conversion gate |
 | `tests/test_convert.py` | End-to-end convert tests: partitions, leads, force and auto-download |
 | `tests/netcdf_fixtures.py` | Synthetic forecast/hindcast NetCDF fixtures |
@@ -86,7 +89,8 @@ The implementation follows the project rule that a layer only imports downward.
 
 ### What
 
-The Sprint 1 model catalog. It now contains one complete model entry:
+The catalog now contains three complete model entries (`ecmwf`, `ukmo`,
+`eccc`). ECMWF is shown in detail:
 
 - Model id: `ecmwf`
 - Centre: `ecmwf`
@@ -102,6 +106,12 @@ The Sprint 1 model catalog. It now contains one complete model entry:
 - Release: day 6 at `12:00Z`
 - Time convention: `c3s_forecastmonth_1_is_init`
 - Source note for traceability
+
+| Model | System | Hindcast years | Forecast years | Members (X / Z) | Release |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| `ecmwf` | 51 | 1981–2016 | 2017–2026 | 25 / 51 | day 6 |
+| `ukmo` | 610 | 1993–2016 (Apr–Dec) | 2026 | 28 / 1 | day 10 |
+| `eccc` | 5 | 1993–2023 | 2024–2026 | 20 / 1 | day 10 |
 
 Each variable records both sides of the mapping:
 
@@ -120,8 +130,7 @@ tprate:
   system must not require editing the converter.
 - Keeping the CDS name, NetCDF name, CPT name and units in one place prevents the
   mapping from being duplicated across `download`, `canonical` and `cpt`.
-- The hindcast/forecast product types differ for ECMWF, so both are explicit rather
-  than inferred.
+- Each model explicitly records both product types rather than inferring them.
 - `forecast_years` is a snapshot. It should be updated when the operational period
   advances; the download request itself uses the current reference year.
 
@@ -271,8 +280,8 @@ tprate:
 - `month_length()` is leap-year aware.
 - `current_reference_month(timezone, override)`:
   - returns the current month in `America/Bogota` by default;
-  - keeps `override` for tests; the CLI does **not** expose it (reference month is
-    always the current month).
+  - the `override` is exposed in the CLI as `--reference-month YYYY-MM` for
+    `download` and `convert`.
 - `derive_target_month(init_time, forecast_month, convention)`:
   - supports `c3s_forecastmonth_1_is_init`;
   - computes `target = init + (forecastMonth - 1)`;
@@ -419,8 +428,9 @@ tprate:
    `longitude`.
 3. Filters hindcast initializations by calendar month (default: reference month;
    `--hindcast-init-month` can be `current`, `1..12` or `all`).
-4. Casts to float64 and averages the ensemble over `number` with `skipna=True`;
-   scalar `number` coordinates from `ensemble_mean` are simply dropped.
+4. Averages the ensemble over `number` with `skipna=True` in bounded chunks,
+   accumulating in float64; scalar `number` coordinates from `ensemble_mean` are
+   simply dropped.
 5. Converts source units to canonical physical units:
    - `t2m` → K (accepts K or °C);
    - `tprate` → m s-1 (accepts m/s, mm/s, mm/day);
@@ -467,10 +477,9 @@ With `convert --lagged`:
 
 ### Known limitation
 
-The current implementation does not use dask, so a full global hindcast ensemble
-mean can be memory-heavy. Region-sized and per-variable runs are comfortable;
-global `t2m` completed with about 3.9 GiB max RSS, but a five-variable global run
-may need chunking or per-slice processing.
+Member averaging is chunked (no dask), so a global hindcast no longer needs a
+full float64 cube. A 6.33 GB global `t2m` hindcast converted with ~1.3 GB peak
+observed memory; a five-variable global conversion has not been run end-to-end.
 
 ---
 
@@ -490,7 +499,7 @@ may need chunking or per-slice processing.
 
 `cpt/writer.py`:
 
-- `render_cpt()` renders the namespace, `cpt:nfields=1` and one block per target
+- `render_cpt()` renders the namespace, `cpt:nfields=1` (single-field) and one block per target
   period. It does **not** write the legacy `cpt:T <date> ...` date-list line:
   CPT 19's own writer omits it and the reader derives years/lags from the block
   headers.
@@ -505,9 +514,13 @@ may need chunking or per-slice processing.
 - `write_cpt()` streams to a temporary sibling, validates it with
   `validate_cpt()`, and only then publishes it atomically.
 
+`cpt/writer.py` writes one-field files (`monthly` layout and Z). The default
+`leads` layout uses `cpt/leads.py`, which writes multi-field files
+(`cpt:nfields=N`).
+
 `cpt/validator.py`:
 
-- Checks the exact namespace, `cpt:nfields=1`, the optional legacy `cpt:T`
+- Checks the exact namespace, `cpt:nfields=1` (single-field), the optional legacy `cpt:T`
   date-list line, required tags, unique `cpt:T`, `cpt:missing=-999`, non-empty
   units, positive `nrow`/`ncol`, the longitude line width, every data-row
   width, numeric/finite values and truncation.
@@ -525,6 +538,17 @@ may need chunking or per-slice processing.
 - `ensemble_cpt_files(inputs, output)` intersects the target periods, averages
   each cell with equal weights (`NaN` skipped, all-missing stays missing),
   normalises `cpt:S` to a full date, writes atomically and validates the output.
+
+`cpt/leads.py` (default `--layout leads`):
+
+- `render_lead_document()` writes `cpt:nfields=N` (one field per lead) and a
+  `cpt:S`/`cpt:T`/`cpt:L` header per block.
+- `write_lead_cpt()` streams to a temporary sibling, validates it with
+  `validate_lead_cpt()` and publishes it atomically.
+- `read_lead_cpt()` parses multi-field X files; `validate_lead_cpt()` checks
+  fields, leads, blocks and target periods.
+- `ensemble_lead_files()` averages compatible multi-field files field by field;
+  `ensemble` uses it automatically when the inputs have `nfields > 1`.
 
 ### Why
 
@@ -772,6 +796,7 @@ dry-run or cache hit never constructs it.
   - `--dest` / `--destination` / `--cache-dir` (download directory; defaults to
     the current working directory);
   - `--region` (`global` by default, `colombia`, or raw `N,W,S,E`);
+  - `--reference-month` (`YYYY-MM`; defaults to the current month);
   - `--leads` (`1-6` by default);
   - `--hindcast-leads` / `--forecast-leads` (per-product overrides, default to
     `--leads`);
@@ -790,8 +815,9 @@ dry-run or cache hit never constructs it.
 - `validate` accepts the same selections plus `--model`; it prints findings and
   returns `0`/`2` according to blocking errors.
 - `convert` accepts `--model`, `--hindcast-file`/`--forecast-file` (or
-  auto-download), `--dest`, `--region`, `--variables`, `--leads`,
-  `--hindcast-leads`, `--forecast-leads`, `--hindcast-init-month`,
+  auto-download), `--dest`, `--region`, `--reference-month`, `--variables`,
+  `--layout leads|monthly`, `--lagged`, `--leads`, `--hindcast-leads`,
+  `--forecast-leads`, `--hindcast-init-month`,
   `--partition both|x|z|single`, `--output-dir`, `--timeout`, `--retries`,
   `--force` and `--json`.
 
@@ -1259,7 +1285,7 @@ The real forecast and hindcast were validated manually:
   (for example with `separate=True` or by year/month) until it fits.
 - Hindcast downloads request all 12 init months even when conversion later keeps
   only the reference month. This is correct but inefficient.
-- There is no `--reference-month`; operational commands use the current month.
+- Without `--reference-month`, operational commands use the current month; the flag pins the latest published month.
 - `convert` auto-download does not reuse a larger packed NetCDF for a smaller
   region; pass `--hindcast-file`/`--forecast-file` to subset an existing file.
 - `convert` accepts one local file per product, not multiple chunks.
@@ -1271,9 +1297,9 @@ The real forecast and hindcast were validated manually:
 - `download_products()` and the CLI accept a `variables` subset and an `--only`
   filter for smoke tests. The default remains both products and all five catalog
   variables; these flags are explicit reductions, not the operational default.
-- Canonical ensemble averaging is eager and does not use dask. Global `t2m`
-  completed with about 3.9 GiB max RSS; a five-variable global run may need
-  chunking.
+- Canonical member averaging is chunked (not dask). A global `t2m` hindcast
+  converted with ~1.3 GB peak memory; a five-variable global run is still
+  unvalidated.
 - Data-quality diagnostics sample large files (up to 12 init/lead slices and 4
   members) instead of scanning a whole global cube.
 - CPT+ GUI has practical memory/grid limits: the global 109 MB X CPT is too large
@@ -1283,10 +1309,11 @@ The real forecast and hindcast were validated manually:
 
 ### Recommended next implementation order
 
-1. Validate the five-variable global conversion on a larger machine.
+1. Validate the other four variables globally (global `t2m` already converts).
 2. Validate the CPT+ v10 acceptance of wind/radiation field names.
-3. Add per-slice/chunked processing and multi-member ZIP support.
-4. Add `--reference-month` and explicit reuse of packed files for subsets.
+3. Add multi-member ZIP support and validate multi-variable global runs
+   (member averaging is already chunked).
+4. Add explicit reuse of packed files for subsets (`--reference-month` is implemented).
 5. Add an opt-in live integration test and `ruff`/`mypy` in CI.
 6. Add diagnostics checks for coverage gaps and suspicious physical values.
 7. Add Windows/IDEAM portability tests.

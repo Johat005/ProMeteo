@@ -428,6 +428,15 @@ cambiarlo.
 > variables, todos los meses de 1981–2016 y plazos 1–6. Es una descarga muy
 > grande. Empiece con `--only forecast`, `--variables`, `--leads` y `--region`.
 
+Si CDS todavía no publica el mes en curso, o necesita un mes anterior, fije el
+último mes publicado:
+
+```powershell
+py prometeo download --model ecmwf --variables t2m --reference-month 2026-11
+```
+
+`convert` acepta el mismo `--reference-month` para que el CPT use ese mes.
+
 Si `py` no está disponible, reemplace `py prometeo` por:
 
 ```powershell
