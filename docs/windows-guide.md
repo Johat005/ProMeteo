@@ -313,7 +313,7 @@ Rutas con espacios:
 
 ```powershell
 py prometeo download --dest 'C:\ProMeteo\cache'
-py prometeo convert --output-dir 'C:\ProMeteo\output'
+py prometeo convert --model ecmwf --variables t2m --output-dir 'C:\ProMeteo\output'
 ```
 
 Continuación de línea:
@@ -378,6 +378,10 @@ json_output: false
 force: false
 ```
 
+Igual que en Linux/macOS, `convert` escribe en `output\<modelo>\` salvo que use
+`--output-dir`; el campo `output_dir` del YAML no se aplica a `convert` en esta
+versión.
+
 ### 6.4 Variables de entorno útiles
 
 | Variable | Uso en Windows |
@@ -416,13 +420,13 @@ py prometeo inspect 'C:\ProMeteo\cache\archivo.nc'
 py prometeo validate 'C:\ProMeteo\cache\archivo.nc' --json
 
 # Convertir a CPT (regional)
-py prometeo convert --partition both --region colombia --variables t2m --leads 1-6 --output-dir 'C:\ProMeteo\output'
+py prometeo convert --model ecmwf --partition both --region colombia --variables t2m --leads 1-6 --output-dir 'C:\ProMeteo\output'
 ```
 
 Si omite `--dest`, los archivos se escriben en el directorio actual, dentro de
 `ecmwf\`. Use una ruta absoluta como `'C:\ProMeteo\cache'` para evitarlo.
-`convert` escribe por defecto en el directorio actual; use `--output-dir` para
-cambiarlo.
+`convert` escribe por defecto en `output\<modelo>\` (relativo al directorio
+actual); use `--output-dir` para cambiarlo.
 
 > ⚠️ El comando `download` sin filtros solicita el hindcast global de las cinco
 > variables, todos los meses de 1981–2016 y plazos 1–6. Es una descarga muy

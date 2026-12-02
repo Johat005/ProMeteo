@@ -465,9 +465,9 @@ With `convert --lagged`:
   knowing CDS or NetCDF.
 - The hindcast has 36 years × 12 init months; using all of them produces
   duplicate `cpt:T` blocks. Filtering to the reference month gives 36 years ×
-  6 leads = 216 unique target periods and keeps X comparable to the operational
-  Z. `all` remains available for experiments but will fail validation if
-  duplicate periods appear.
+  6 leads = 216 field-period blocks over 36 target months and keeps X comparable
+  to the operational Z. `all` remains available for experiments but will fail
+  validation if duplicate periods appear.
 - Averaging in float64 and keeping physical units in canonical (K, m s-1,
   W m-2) follows NFR-07 and FR-CN-11. CPT remains the only layer that applies
   °C, mm/month and `-999`.
@@ -781,12 +781,12 @@ dry-run or cache hit never constructs it.
   - `add_common_options()` adds `--config`, `--catalog`, `--output-dir`,
     `--log-level`, `--log-file`, `--json` and `--force`;
   - `build_parser()` registers `configure`, `download`, `list-models`,
-    `describe-model`, `inspect`, `validate` and `convert`;
+    `describe-model`, `inspect`, `validate`, `convert` and `ensemble`;
   - `_load_context()` loads the config, merges CLI overrides, validates it,
     configures logging and loads the catalog;
   - `cmd_configure()`, `cmd_list_models()`, `cmd_describe_model()`,
-    `cmd_download()`, `cmd_inspect()`, `cmd_validate()` and `cmd_convert()`
-    implement the commands;
+    `cmd_download()`, `cmd_inspect()`, `cmd_validate()`, `cmd_convert()` and
+    `cmd_ensemble()` implement the commands;
   - `main()` parses arguments, dispatches to the handler and maps errors to
     exit codes.
 - `configure` prompts for the CDS URL/key and writes `~/.cdsapirc` with `0600`
@@ -951,21 +951,22 @@ python3 prometeo validate FILE [FILE ...] \
 8. Write CPT files atomically and validate them.
 9. Print a summary or JSON result.
 
-Default output directory: current working directory (`AppConfig.output_dir`
-defaults to `Path.cwd()`).
+Default output directory: `output/<model>` (relative to the current working
+directory). `--output-dir` overrides it. The YAML `output_dir` field is loaded
+but is not applied to `convert` in this version.
 
 ### Partitions and naming
 
 - `--partition both` (default): two files per variable, X and Z.
 - `--partition x`: only hindcast.
 - `--partition z`: only forecast.
-- `--partition single`: one combined X+Z file.
+- `--partition single`: one combined X+Z file (only with `--layout monthly`; the default `leads` layout rejects it).
 
 Names encode model, variable, partition, period, leads, area label and grid, e.g.:
 
 ```text
-ecmwf_t2m_x_1981-2016_leads1-6_global_180x360.cpt
-ecmwf_t2m_z_2026-11_leads1-6_global_180x360.cpt
+ecmwf_t2m_x_1981-2016_m11_leads1-6_global_180x360.cpt
+ecmwf_t2m_z_2026-11_m11_single_global_180x360.cpt
 ```
 
 When inputs are local and no `--region` is supplied, the area label is inferred
@@ -1004,9 +1005,10 @@ python3 -m unittest discover -s tests -t .
 
 ### Why
 
-`pyproject.toml` sets `pythonpath = ["src"]` for pytest, but pytest is not installed
-in this environment. The `unittest` discovery path needs the same convenience, and
-using `-t .` makes the tests a package so `tests/__init__.py` is executed.
+`pyproject.toml` sets `pythonpath = ["src"]` for pytest. The documented runner is
+`unittest`, and the `unittest` discovery path needs the same convenience:
+`tests/__init__.py` adds `src/` to `sys.path`, and using `-t .` makes the tests a
+package so the file is executed.
 
 ---
 
@@ -1124,7 +1126,7 @@ real `CDSClient` implements.
 Live checks were also run manually against CDS: a small regional forecast, a
 regional all-five-variable hindcast, and a global `t2m` hindcast. The global
 `t2m` download produced a 6.79 GB NetCDF and a valid manifest; its conversion
-produced a 216-block X CPT and a 6-block Z CPT with zero diagnostic errors.
+produced a 216-block X CPT and a 1-block Z CPT with zero diagnostic errors.
 `tests/test_configure.py`, `tests/test_launcher.py` and
 `tests/test_setup_script.py` cover the credential helper, launcher and setup
 script. The setup-script tests are skipped on Windows when `bash` is absent, and
@@ -1271,8 +1273,8 @@ The real forecast and hindcast were validated manually:
    `convert` auto-download.
 2. **Real ECMWF data.** Regional forecast/hindcast downloads and conversions
    succeeded for all five variables with one lead. A global `t2m` hindcast
-   downloaded as a single 6.79 GB NetCDF and converted to 216 X blocks and 6 Z
-   blocks with zero diagnostic errors.
+   downloaded as a single 6.79 GB NetCDF and converted to 216 X blocks and 1 Z
+   block with zero diagnostic errors.
 3. **CPT+.** The regional `t2m` X file was opened successfully in CPT+.
 
 ### Known constraints

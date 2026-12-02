@@ -70,6 +70,7 @@ python3 prometeo validate archivo.nc --json
 
 # Convertir hindcast y forecast a CPT (regional; descarga automática si faltan)
 python3 prometeo convert \
+  --model ecmwf \
   --partition both --region colombia --variables t2m --leads 1-6
 
 # Ensamble multi-modelo a partir de los CPT ya generados
@@ -139,6 +140,8 @@ ProMeteo/
 ├── PROMETEO_AI_GUIDE.md     # Guía para asistentes de IA (flags y comandos)
 ├── config/
 │   └── models.yaml          # Catálogo de modelos (ecmwf, ukmo, eccc)
+├── scripts/                 # Descarga, conversión y ensamble por lote
+├── output/                  # CPT generados por convert (ignorado por git)
 ├── docs/
 │   ├── architecture.md      # Arquitectura y reglas de dependencia
 │   ├── user-manual.md       # Manual de usuario y operación
@@ -216,7 +219,8 @@ En Windows use el intérprete del entorno virtual:
    `msnsrf`).
 3. Implementar descargas por bloques y soporte para ZIP con varios NetCDF.
 4. Añadir una prueba de integración real opt-in (región pequeña, una variable).
-5. Reutilizar subconjuntos descargados (por ejemplo, archivos manuales) sin volver a descargar.
+5. Reutilizar automáticamente un NetCDF global para conversiones regionales (hoy
+   requiere `--hindcast-file`/`--forecast-file`).
 6. Mantener actualizados el manual, la guía de IA y las notas de implementación.
 
 ## Fuera de alcance

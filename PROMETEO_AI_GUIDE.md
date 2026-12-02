@@ -187,6 +187,7 @@ python3 prometeo download \
 
 # 2) Convertir muchas veces, sin red, sobre subconjuntos del mismo archivo
 python3 prometeo convert \
+  --model ecmwf \
   --hindcast-file <DATOS>/ecmwf/hindcast_..._colombia_t2m.nc \
   --forecast-file <DATOS>/ecmwf/forecast_..._colombia_t2m.nc \
   --region 10,-75,0,-70 \
@@ -245,6 +246,7 @@ No descarga el hindcast. Es la forma más rápida de comprobar credenciales.
 
 ```bash
 python3 prometeo convert \
+  --model ecmwf \
   --partition both \
   --region 10,-75,0,-70 \
   --variables t2m \
@@ -261,6 +263,7 @@ Use archivos locales. No hay descarga nueva:
 
 ```bash
 python3 prometeo convert \
+  --model ecmwf \
   --hindcast-file <RUTA_HINDCAST_NC> \
   --forecast-file <RUTA_FORECAST_NC> \
   --region 10,-75,0,-70 \
@@ -277,6 +280,9 @@ python3 prometeo convert \
 --partition both    # X y Z separados (por defecto): ambos archivos
 --partition single  # un archivo combinado X+Z: ambos archivos
 ```
+
+`--partition single` solo existe con `--layout monthly`. En el layout por
+defecto (`leads`) use `both`, `x` o `z`.
 
 ### 6.5 “Quiero un solo plazo o una estación”
 
@@ -409,7 +415,7 @@ descarga ambos productos. Si omite `--leads`, usa `1-6`. Si omite
 | `--region AREA` | `global`, `colombia`, `N,W,S,E` | Región de conversión; por defecto `global` |
 | `--reference-month YYYY-MM` | `2026-11` | Mes de referencia; por defecto el mes actual |
 | `--variables LISTA` | lista | Variables a convertir (**obligatorio**) |
-| `--layout VALOR` | `leads`, `monthly` | `leads` (por defecto): X con un campo por lead 1–6 y Z de un solo campo; `monthly`: serie mensual X/Z |
+| `--layout VALOR` | `leads`, `monthly` | `leads` (por defecto): X con un campo por lead 1–6 y Z de un solo campo; `monthly`: X/Z de un campo (con `--lagged`, serie mensual promedio) |
 | `--leads LISTA` | `1-6`, `1,3,5` | Plazos compartidos; por defecto `1-6` |
 | `--hindcast-leads LISTA` | igual | Plazos solo para X |
 | `--forecast-leads LISTA` | igual | Plazos solo para Z |
@@ -422,6 +428,8 @@ descarga ambos productos. Si omite `--leads`, usa `1-6`. Si omite
 
 `--model` y `--variables` son obligatorios. Si omite `--partition`, usa
 `both`; si omite `--leads`, usa `1-6`; si omite `--region`, usa `global`.
+`--partition single` requiere `--layout monthly`; el layout `leads` solo admite
+`both`, `x` o `z`.
 
 Con el layout `leads` (por defecto), el mes objetivo es **el mes de
 referencia** (`--reference-month` o el actual) y el X se escribe con **6 campos**, uno por lead 1–6, todos
@@ -499,6 +507,7 @@ archivos locales y una lista de variables:
 
 ```bash
 python3 prometeo convert \
+  --model ecmwf \
   --hindcast-file ./data/ecmwf/hindcast_..._t2m-tprate-u10-v10-msnsrf.nc \
   --forecast-file ./data/ecmwf/forecast_..._t2m-tprate-u10-v10-msnsrf.nc \
   --region 10,-75,0,-70 \
@@ -550,20 +559,20 @@ Cada NetCDF tiene un manifiesto `.nc.json` con checksum, tamaño y petición.
 ### CPT
 
 ```text
-ecmwf_<variable>_x_1981-2016_leads1-6_<area>_<rejilla>.cpt
-ecmwf_<variable>_z_YYYY-MM_leads1-6_<area>_<rejilla>.cpt
-ecmwf_<variable>_xz_1981-2016_YYYY-MM_leads1-6_<area>_<rejilla>.cpt
+ecmwf_<variable>_x_<años>_m<MM>_leads<plazos>_<area>_<rejilla>.cpt
+ecmwf_<variable>_z_YYYY-MM_m<MM>_single_<area>_<rejilla>.cpt
+ecmwf_<variable>_xz_<años>_YYYY-MM_leads<plazos>_<area>_<rejilla>.cpt
 ```
 
 - `_x` = hindcast, para entrenamiento.
 - `_z` = forecast, para pronóstico.
-- `_xz` = combinado.
+- `_xz` = combinado (solo con `--layout monthly`).
 
 Con la configuración por defecto (`1981–2016`, plazos `1-6`):
 
 - X: **216 bloques** = 36 años × 6 plazos.
-- Z: **6 bloques** = 6 plazos de un mes de referencia.
-- XZ: **222 bloques**.
+- Z: **1 bloque** = el mes de referencia (un único campo).
+- XZ: **42 bloques** = 36 de X + 6 de Z (solo `--layout monthly`).
 
 Con `--lagged` los nombres usan `monthly` y los bloques son mensuales:
 
@@ -645,6 +654,7 @@ python3 prometeo download \
 
 ```bash
 python3 prometeo convert \
+  --model ecmwf \
   --partition both \
   --region 10,-75,0,-70 \
   --variables t2m \
@@ -657,6 +667,7 @@ python3 prometeo convert \
 
 ```bash
 python3 prometeo convert \
+  --model ecmwf \
   --hindcast-file ./data/ecmwf/hindcast_..._global_t2m.nc \
   --forecast-file ./data/ecmwf/forecast_..._global_t2m.nc \
   --region 10,-75,0,-70 \
@@ -669,6 +680,7 @@ python3 prometeo convert \
 
 ```bash
 python3 prometeo convert \
+  --model ecmwf \
   --hindcast-file ./data/ecmwf/hindcast_..._global_t2m.nc \
   --forecast-file ./data/ecmwf/forecast_..._global_t2m.nc \
   --region 10,-75,0,-70 \
@@ -681,6 +693,7 @@ python3 prometeo convert \
 
 ```bash
 python3 prometeo convert \
+  --model ecmwf \
   --partition z \
   --forecast-file ./data/ecmwf/forecast_..._global_t2m.nc \
   --region 10,-75,0,-70 \
@@ -701,6 +714,7 @@ python3 prometeo validate ./data/ecmwf/hindcast_..._global_t2m.nc \
 
 ```bash
 python3 prometeo convert \
+  --model ecmwf \
   --partition both \
   --region colombia \
   --variables t2m \
@@ -736,7 +750,7 @@ O defina `CDSAPI_URL` y `CDSAPI_KEY`.
 ### “CPT+ dice insufficient number of dates”
 
 Está cargando `_z.cpt` como entrenamiento. Use `_x.cpt` para entrenamiento y
-`_z.cpt` para pronóstico. Z solo tiene 6 fechas.
+`_z.cpt` para pronóstico. Z solo tiene un bloque (el mes de referencia).
 
 ### “CPT+ se cierra automáticamente” (Access violation)
 

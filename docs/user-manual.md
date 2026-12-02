@@ -76,6 +76,7 @@ python3 prometeo list-models
 
 # 2) Descarga y conversión completas para el mes actual
 python3 prometeo convert \
+  --model ecmwf \
   --partition both \
   --region colombia \
   --variables t2m \
@@ -90,7 +91,7 @@ el diagnóstico y escribe **dos archivos CPT por variable**:
 
 En CPT+ cargue el archivo `_x.cpt` como hindcast/entrenamiento y el `_z.cpt`
 como forecast. No cargue `_z.cpt` solo como entrenamiento: contiene únicamente
-las 6 fechas de los plazos y CPT+ responderá “insufficient number of dates”.
+el bloque del mes de referencia y CPT+ responderá “insufficient number of dates”.
 
 ---
 
@@ -500,7 +501,9 @@ python3 prometeo convert --model ecmwf --variables t2m
 
 Por defecto:
 
-- layout `leads`: X con un campo por lead 1–6, todos apuntando al mes de referencia; Z de un solo campo;
+- layout `leads`: X con un campo por lead 1–6 (cada campo con un bloque por año
+  del hindcast, todos del mismo mes calendario); Z de un solo campo y un bloque
+  para el mes de referencia;
 - `--partition both`, `--leads 1-6`, `--region global`;
 - salida en `output/ecmwf/` (la carpeta se crea automáticamente).
 
@@ -512,10 +515,10 @@ output/ecmwf/ecmwf_t2m_z_2026-11_m11_single_global_<rejilla>.cpt
 ```
 
 - `_x` = hindcast (X), con 6 campos (lead 1–6);
-- `_z` = forecast (Z), un único campo para el mes de referencia.
+- `_z` = forecast (Z), un único campo y un único bloque para el mes de referencia.
 
-Para la serie mensual anterior use `--layout monthly` (y `--lagged` si desea el
-promedio retrasado).
+Para el layout de un campo use `--layout monthly` (y añada `--lagged` para la
+serie mensual promediada).
 
 ### 9b.1.1 Mes de referencia
 
@@ -530,6 +533,7 @@ anterior o cuando CDS todavía no publica el mes en curso.
 
 ```bash
 python3 prometeo convert \
+  --model ecmwf \
   --hindcast-file hindcast.nc \
   --forecast-file forecast.nc \
   --variables t2m
@@ -541,7 +545,7 @@ necesite ambos.
 ### 9b.3 Plazos
 
 ```bash
-python3 prometeo convert --hindcast-leads 1-6 --forecast-leads 6
+python3 prometeo convert --model ecmwf --variables t2m --hindcast-leads 1-6 --forecast-leads 6
 ```
 
 - `--leads` es el valor compartido por defecto (`1-6`).
@@ -552,18 +556,21 @@ python3 prometeo convert --hindcast-leads 1-6 --forecast-leads 6
 ### 9b.4 Particiones
 
 ```bash
-python3 prometeo convert --partition both    # X y Z separados (por defecto)
-python3 prometeo convert --partition x       # solo hindcast
-python3 prometeo convert --partition z       # solo forecast
-python3 prometeo convert --partition single  # un archivo combinado X+Z
+python3 prometeo convert --model ecmwf --variables t2m --partition both    # X y Z separados (por defecto)
+python3 prometeo convert --model ecmwf --variables t2m --partition x       # solo hindcast
+python3 prometeo convert --model ecmwf --variables t2m --partition z       # solo forecast
+python3 prometeo convert --model ecmwf --variables t2m --layout monthly --partition single  # un archivo combinado X+Z
 ```
+
+`--partition single` solo está disponible con `--layout monthly`; el layout
+`leads` (por defecto) solo admite `both`, `x` o `z`.
 
 ### 9b.5 Mes de inicialización del hindcast
 
 ```bash
-python3 prometeo convert --hindcast-init-month current  # mismo mes que la referencia
-python3 prometeo convert --hindcast-init-month 12       # diciembre
-python3 prometeo convert --hindcast-init-month all      # todos los meses
+python3 prometeo convert --model ecmwf --variables t2m --hindcast-init-month current  # mismo mes que la referencia
+python3 prometeo convert --model ecmwf --variables t2m --hindcast-init-month 12       # diciembre
+python3 prometeo convert --model ecmwf --variables t2m --hindcast-init-month all      # todos los meses
 ```
 
 `current` evita periodos objetivo duplicados y alinea X con el forecast
@@ -572,7 +579,7 @@ operativo. `all` puede producir duplicados y fallar la validación canónica.
 ### 9b.5.1 Promedio retrasado del hindcast (`--lagged`)
 
 ```bash
-python3 prometeo convert --lagged --region colombia --variables t2m --partition x
+python3 prometeo convert --model ecmwf --variables t2m --layout monthly --lagged --region colombia --partition x
 ```
 
 Con `--lagged`, el X deja de ser un único mes de inicialización y pasa a ser una
@@ -591,11 +598,13 @@ plazos.
 ### 9b.6 Destino de salida
 
 ```bash
-python3 prometeo convert --output-dir /var/lib/prometeo/output
+python3 prometeo convert --model ecmwf --variables t2m --output-dir /var/lib/prometeo/output
 ```
 
-Por defecto es el **directorio actual**. La caché de descarga se controla con
-`--dest` (por defecto también el directorio actual).
+Por defecto la salida va a `output/<modelo>/` (relativo al directorio actual).
+`--output-dir` cambia esa carpeta. La caché de descarga se controla con `--dest`
+(por defecto el directorio actual). En esta versión el campo `output_dir` del
+archivo YAML no se aplica a `convert`; use `--output-dir`.
 
 ### 9b.7 Diagnóstico y `--force`
 
@@ -607,13 +616,13 @@ un `ERROR`:
   **“Forzado”** con el número de errores ignorados.
 
 ```bash
-python3 prometeo convert --variables t2m --force
+python3 prometeo convert --model ecmwf --variables t2m --force
 ```
 
 ### 9b.8 Salida JSON
 
 ```bash
-python3 prometeo convert --variables t2m --json
+python3 prometeo convert --model ecmwf --variables t2m --json
 ```
 
 Incluye modelo, mes de referencia, plazos, partición, diagnóstico, archivos
@@ -624,19 +633,19 @@ escritos, bloques, tamaño y duración.
 Con la configuración por defecto (`--partition both`, 1981–2016, plazos 1–6)
 `convert` genera dos archivos por variable:
 
-- `_x.cpt`: hindcast. Contiene 36 años × 6 plazos = **216 fechas**. Úselo como
+- `_x.cpt`: hindcast. Contiene 36 años × 6 plazos = **216 bloques**. Úselo como
   archivo de hindcast/entrenamiento.
-- `_z.cpt`: forecast del mes actual. Contiene **6 fechas** (una por plazo).
-  Úselo como archivo de pronóstico.
+- `_z.cpt`: forecast del mes actual. Contiene **un solo bloque** (un campo para
+  el mes de referencia). Úselo como archivo de pronóstico.
 
 En CPT+:
 
 1. Cargue `_x.cpt` en el campo de hindcast/entrenamiento.
 2. Cargue `_z.cpt` en el campo de forecast/pronóstico.
-3. No cargue `_z.cpt` como entrenamiento: tiene solo 6 fechas y CPT+ mostrará
+3. No cargue `_z.cpt` como entrenamiento: tiene un solo bloque y CPT+ mostrará
    `insufficient number of dates`.
-4. Si CPT+ requiere un único archivo, use `--partition single`: contiene
-   216 + 6 = **222 fechas**.
+4. Si CPT+ requiere un único archivo, use `--layout monthly --partition single`
+   (sin `--lagged`): contiene 36 bloques de X + 6 de Z = **42 bloques**.
 
 Con `--lagged` (series mensuales), los conteos cambian:
 
@@ -652,13 +661,16 @@ pronósticos igual al número de plazos.
 ```bash
 # Dos archivos: X para entrenamiento y Z para pronóstico
 python3 prometeo convert \
+  --model ecmwf \
   --partition both \
   --region colombia \
   --variables t2m \
   --leads 1-6
 
-# Un único archivo combinado X+Z
+# Un único archivo combinado X+Z (solo con layout monthly)
 python3 prometeo convert \
+  --model ecmwf \
+  --layout monthly \
   --partition single \
   --region colombia \
   --variables t2m \
@@ -697,7 +709,7 @@ Ejemplo con los tres modelos (Colombia, t2m):
 
 ```bash
 python3 prometeo ensemble \
-  --inputs output/lagged/ecmwf/ecmwf_t2m_x_1981-2016_monthly_colombia_18x13.cpt,output/lagged/ukmo/ukmo_t2m_x_1993-2016_monthly_colombia_18x13.cpt,output/lagged/eccc/eccc_t2m_x_1993-2023_monthly_colombia_18x13.cpt \
+  --inputs output/ecmwf/ecmwf_t2m_x_1981-2016_monthly_colombia_18x13.cpt,output/ukmo/ukmo_t2m_x_1993-2016_monthly_colombia_18x13.cpt,output/eccc/eccc_t2m_x_1993-2023_monthly_colombia_18x13.cpt \
   --output output/ensemble/ensemble_ecmwf+ukmo+eccc_t2m_x_1993-2016_monthly_colombia_18x13.cpt
 ```
 
@@ -742,6 +754,10 @@ En Windows use rutas como `C:/ProMeteo/cache` (barras normales) o
 del YAML, pero sí entrecomille el argumento al pasarla por CLI.
 
 Las rutas relativas se resuelven desde el directorio del archivo de configuración.
+
+Nota: `convert` escribe por defecto en `output/<modelo>/`; use `--output-dir`
+para cambiarlo. El campo `output_dir` del YAML no se aplica a `convert` en esta
+versión.
 
 ### 10.2 Variables de entorno
 
@@ -957,9 +973,9 @@ python3 prometeo inspect archivo.nc --json
 python3 prometeo validate archivo.nc --variables t2m --leads 1-6 --json
 
 # Conversión
-python3 prometeo convert --variables t2m
-python3 prometeo convert --partition both --region colombia --variables t2m --leads 1-6
-python3 prometeo convert --partition single --output-dir /var/lib/prometeo/output
+python3 prometeo convert --model ecmwf --variables t2m
+python3 prometeo convert --model ecmwf --partition both --region colombia --variables t2m --leads 1-6
+python3 prometeo convert --model ecmwf --layout monthly --partition single --variables t2m --output-dir /var/lib/prometeo/output
 ```
 
 En Windows:
@@ -974,11 +990,11 @@ py -3 -m venv .venv
 py prometeo list-models
 py prometeo download --dry-run
 py prometeo download --only forecast --variables t2m --leads 1 --region '10,-75,0,-70' --dest 'C:\ProMeteo\cache'
-py prometeo convert --partition both --region colombia --variables t2m --leads 1-6 --output-dir 'C:\ProMeteo\output'
+py prometeo convert --model ecmwf --partition both --region colombia --variables t2m --leads 1-6 --output-dir 'C:\ProMeteo\output'
 ```
 
 En CPT+ use `_x.cpt` como hindcast/entrenamiento y `_z.cpt` como pronóstico.
-`_z.cpt` solo no sirve como entrenamiento porque tiene únicamente 6 fechas.
+`_z.cpt` solo no sirve como entrenamiento porque tiene únicamente un bloque.
 
 Para más detalle técnico, consulte:
 
