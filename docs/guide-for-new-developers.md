@@ -41,6 +41,7 @@ Si entiendes esa línea, entiendes el proyecto. El resto son detalles de impleme
 | `setup.sh` | Instalación única en Linux/macOS (o Git Bash). En Windows siga [`docs/windows-guide.md`](windows-guide.md). |
 | `tests/` | Pruebas (deben correr sin red y en menos de 2 minutos). |
 | [`docs/architecture.md`](architecture.md) | La fuente de verdad de la arquitectura. |
+| [`docs/technical-conversion-and-ensemble.md`](technical-conversion-and-ensemble.md) | Detalle técnico de la conversión NetCDF→CPT y del ensamble. |
 | [`docs/user-manual.md`](user-manual.md) | Manual de usuario y operación. |
 | [`docs/windows-guide.md`](windows-guide.md) | Instalación y operación nativa en Windows (PowerShell/cmd). |
 | [`PROMETEO_AI_GUIDE.md`](../PROMETEO_AI_GUIDE.md) | Guía para asistentes de IA. |

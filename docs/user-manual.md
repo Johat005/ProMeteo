@@ -545,13 +545,17 @@ necesite ambos.
 ### 9b.3 Plazos
 
 ```bash
-python3 prometeo convert --model ecmwf --variables t2m --hindcast-leads 1-6 --forecast-leads 6
+python3 prometeo convert --model ecmwf --variables t2m --hindcast-leads 1-6 --forecast-leads 1
 ```
 
 - `--leads` es el valor compartido por defecto (`1-6`).
 - `--hindcast-leads` y `--forecast-leads` sobrescriben un producto.
 - Si X y Z usan plazos distintos, se emite una advertencia
   `LEADS-MISMATCH` y la conversión continúa.
+- En el layout `leads` (por defecto), el Z representa el mes de referencia y
+  requiere el plazo 1. Si `--forecast-leads` no incluye el plazo 1, `convert`
+  no encuentra ese mes. Use `--layout monthly` para otros plazos en Z, o
+  `--partition x` si solo necesita el hindcast.
 
 ### 9b.4 Particiones
 
@@ -999,6 +1003,7 @@ En CPT+ use `_x.cpt` como hindcast/entrenamiento y `_z.cpt` como pronóstico.
 Para más detalle técnico, consulte:
 
 - [`docs/architecture.md`](architecture.md)
+- [`docs/technical-conversion-and-ensemble.md`](technical-conversion-and-ensemble.md)
 - [`docs/implementation-shared-download.md`](implementation-shared-download.md)
 - [`docs/guide-for-new-developers.md`](guide-for-new-developers.md)
 - [`docs/windows-guide.md`](windows-guide.md)

@@ -43,6 +43,9 @@ objeto canónico, el escritor CPT, el diagnóstico y la orquestación completa
   — qué hace y por qué existe cada archivo implementado en `shared/`, `catalog/`,
   `reader/`, `canonical/`, `cpt/`, `diagnostics/` y `download/`, incluyendo las
   decisiones de caché, configuración y pruebas.
+- [`docs/technical-conversion-and-ensemble.md`](docs/technical-conversion-and-ensemble.md)
+  — detalle técnico del flujo NetCDF → canónico → CPT y del promedio de archivos
+  CPT (ensamble multi-modelo).
 
 ## Uso rápido (CLI)
 

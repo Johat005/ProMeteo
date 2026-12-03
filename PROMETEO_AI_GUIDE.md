@@ -298,6 +298,10 @@ Ejemplo para DJF desde una inicialización de noviembre:
 --leads 2-4
 ```
 
+En el layout `leads` (por defecto), el Z se construye para el mes de referencia
+y solo lo alcanza el plazo 1. Para generar Z con plazos que no incluyan el 1,
+use `--layout monthly`; si solo necesita X, use `--partition x`.
+
 ### 6.6 “Quiero descargar solamente”
 
 ```bash
@@ -429,7 +433,8 @@ descarga ambos productos. Si omite `--leads`, usa `1-6`. Si omite
 `--model` y `--variables` son obligatorios. Si omite `--partition`, usa
 `both`; si omite `--leads`, usa `1-6`; si omite `--region`, usa `global`.
 `--partition single` requiere `--layout monthly`; el layout `leads` solo admite
-`both`, `x` o `z`.
+`both`, `x` o `z`. En `leads`, el Z usa el mes de referencia: `--forecast-leads`
+debe incluir el plazo 1 (o use `--layout monthly` / `--partition x`).
 
 Con el layout `leads` (por defecto), el mes objetivo es **el mes de
 referencia** (`--reference-month` o el actual) y el X se escribe con **6 campos**, uno por lead 1–6, todos
